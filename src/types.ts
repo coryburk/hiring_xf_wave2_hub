@@ -30,6 +30,10 @@ export interface Task {
   definitionOfDone: string
   dependencyIds: string[]
   notes: string
+  nextAction: string
+  followUpDate: string
+  waitingOn: string
+  evidenceLink: string
   lastUpdated: string
   completionDate: string | null
   archived: boolean
@@ -93,7 +97,7 @@ export interface Preferences {
 }
 
 export interface AppData {
-  version: 2
+  version: 3
   tasks: Task[]
   milestones: Milestone[]
   workstreams: Workstream[]

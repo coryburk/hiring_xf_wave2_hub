@@ -37,6 +37,10 @@ const task = (input: Pick<Task, 'id' | 'title' | 'workstreamId' | 'priority' | '
   status: 'Not verified',
   dependencyIds: [],
   notes: '',
+  nextAction: '',
+  followUpDate: '',
+  waitingOn: '',
+  evidenceLink: '',
   lastUpdated: '2026-12-09',
   completionDate: null,
   archived: false,
@@ -123,7 +127,7 @@ export const risks: Risk[] = riskDescriptions.map(([id, description, workstreamI
 }))
 
 export const initialData: AppData = {
-  version: 2,
+  version: 3,
   tasks,
   milestones,
   workstreams,

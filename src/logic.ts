@@ -2,9 +2,24 @@ import type { AppData, Health, Milestone, Task } from './types'
 
 export const todayIso = () => new Date().toISOString().slice(0, 10)
 export const formatDate = (date: string) => date ? new Date(`${date}T12:00:00`).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' }) : 'To be confirmed'
-export const isOverdue = (task: Task, now = todayIso()) => task.dueDate < now && !['Done', 'Deferred'].includes(task.status)
+export const isOverdue = (task: Task, now = todayIso()) => Boolean(task.dueDate && task.dueDate < now && !['Done', 'Deferred'].includes(task.status))
 export const hasOutstandingDependency = (task: Task, tasks: Task[]) =>
   task.dependencyIds.some(id => tasks.find(t => t.id === id)?.status !== 'Done')
+export const isWaitingOnOthers = (task: Task, tasks: Task[]) =>
+  hasOutstandingDependency(task, tasks) || Boolean(task.waitingOn?.trim()) || Boolean(task.followUpDate && task.partners.trim())
+
+export function withTaskStatus(task: Task, status: Task['status'], now = todayIso()): Task {
+  if (status === 'Done' && task.status !== 'Done') {
+    return { ...task, status, previousStatus: task.status, completionDate: now, lastUpdated: now }
+  }
+  return { ...task, status, completionDate: status === 'Done' ? (task.completionDate ?? now) : null, lastUpdated: now }
+}
+
+export function toggleTaskCompletion(task: Task, now = todayIso()): Task {
+  return task.status === 'Done'
+    ? { ...task, status: task.previousStatus ?? 'In progress', completionDate: null, lastUpdated: now }
+    : withTaskStatus(task, 'Done', now)
+}
 
 export function metrics(data: AppData, now = todayIso()) {
   const active = data.tasks.filter(t => !t.archived && t.status !== 'Deferred')
@@ -45,6 +60,6 @@ export function escapeCsv(value: unknown) {
 }
 
 export function tasksToCsv(tasks: Task[]) {
-  const keys: (keyof Task)[] = ['id', 'title', 'description', 'workstreamId', 'priority', 'pmRole', 'owner', 'partners', 'startDate', 'dueDate', 'dateConfidence', 'status', 'definitionOfDone', 'dependencyIds', 'notes', 'lastUpdated', 'completionDate']
+  const keys: (keyof Task)[] = ['id', 'title', 'description', 'workstreamId', 'priority', 'pmRole', 'owner', 'partners', 'startDate', 'dueDate', 'dateConfidence', 'status', 'definitionOfDone', 'dependencyIds', 'notes', 'nextAction', 'followUpDate', 'waitingOn', 'evidenceLink', 'lastUpdated', 'completionDate']
   return [keys.join(','), ...tasks.map(t => keys.map(k => escapeCsv(Array.isArray(t[k]) ? (t[k] as string[]).join('; ') : t[k])).join(','))].join('\n')
 }
