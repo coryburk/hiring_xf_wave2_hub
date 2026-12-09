@@ -34,6 +34,8 @@ export interface Task {
   followUpDate: string
   waitingOn: string
   evidenceLink: string
+  acceptedOwner: string
+  confirmedCommitmentDate: string
   lastUpdated: string
   completionDate: string | null
   archived: boolean
@@ -50,6 +52,8 @@ export interface Milestone {
   dependencyIds: string[]
   businessOutcome?: boolean
   actualValue?: number | null
+  manualHealth?: Exclude<Health, 'Complete'> | ''
+  manualHealthExplanation?: string
 }
 
 export interface Workstream {
@@ -74,6 +78,10 @@ export interface Decision {
   outcome: string
   linkedTaskIds: string[]
   downstreamImpact: string
+  options: string
+  decisionDate: string
+  rationale: string
+  nextAction: string
 }
 
 export interface Risk {
@@ -86,9 +94,44 @@ export interface Risk {
   mitigation: string
   owner: string
   targetDate: string
-  status: 'Not verified' | 'Planning risk' | 'Monitoring' | 'Resolved'
+  status: 'Not verified' | 'Planning risk' | 'Active issue' | 'Monitoring' | 'Resolved'
   linkedIds: string[]
+  linkedTaskIds: string[]
+  linkedMilestoneIds: string[]
+  linkageStatus: 'Proposed planning links' | 'Accepted'
+  mitigationActions: string
+  mitigationStatus: 'Not verified' | 'Not started' | 'In progress' | 'Complete'
+  followUpDate: string
+  escalationRequired: string
   archived: boolean
+}
+
+export interface ReadinessDimension {
+  id: string
+  name: string
+  criterion: string
+  owner: string
+  evidence: string
+  status: 'Not verified' | 'Ready' | 'At risk' | 'Blocked' | 'Not applicable'
+  outstandingAction: string
+}
+
+export interface ReadinessAssessment {
+  dimensions: ReadinessDimension[]
+  decision: 'Not assessed' | 'Proceed' | 'Proceed with conditions' | 'Defer'
+  rationale: string
+  decisionDate: string
+}
+
+export interface CoverageOutcome {
+  definition: string
+  eligibleRequisitions: number | null
+  coveredRequisitions: number | null
+  targetPercentage: number
+  reportingDate: string
+  dataSource: string
+  verificationStatus: 'Not verified' | 'Verified'
+  notes: string
 }
 
 export interface Preferences {
@@ -97,11 +140,13 @@ export interface Preferences {
 }
 
 export interface AppData {
-  version: 3
+  version: 4
   tasks: Task[]
   milestones: Milestone[]
   workstreams: Workstream[]
   decisions: Decision[]
   risks: Risk[]
+  readiness: ReadinessAssessment
+  coverage: CoverageOutcome
   preferences: Preferences
 }

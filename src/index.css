@@ -307,6 +307,79 @@ dd { margin: 0; color: #475569; font-size: 9px; line-height: 1.35; }
 .compact-register th, .compact-register td { vertical-align: middle; }
 .compact-register td { font-size: 11px; }
 .ready-note { color: #166534; font-size: 10px; font-weight: 700; }
+.focus-section + .focus-section { margin-top: 16px; padding-top: 14px; border-top: 1px solid var(--line); }
+.focus-section > h3 { display: flex; align-items: center; gap: 7px; margin: 0 0 5px; font-size: 12px; text-transform: uppercase; letter-spacing: .045em; color: #475569; }
+.focus-section > h3 span { border-radius: 999px; padding: 2px 7px; background: #e2e8f0; font-size: 9px; }
+.upcoming-critical { display: grid; grid-template-columns: 1fr 1fr; gap: 7px; }
+.upcoming-critical > button { min-width: 0; display: flex; align-items: center; gap: 9px; border: 1px solid var(--line); border-radius: 8px; background: #f8fafc; color: inherit; padding: 9px; text-align: left; }
+.upcoming-critical > button > span:nth-child(2) { display: grid; gap: 3px; flex: 1; min-width: 0; }
+.upcoming-critical b { font-size: 11px; }
+.upcoming-critical small { color: #64748b; font-size: 9px; }
+
+.milestone-health-cards { grid-template-columns: repeat(auto-fit, minmax(250px, 1fr)); }
+.milestone-health-cards .milestone-card { min-height: 340px; }
+.health-line { display: flex !important; justify-content: flex-start !important; align-items: center; gap: 7px; }
+.health-line small { color: #64748b; font-size: 8px; text-transform: uppercase; }
+.health-reason { min-height: 34px; color: #475569 !important; line-height: 1.45 !important; }
+.manual-health { width: 100%; display: grid; gap: 4px; color: #64748b; font-size: 8px; font-weight: 750; margin-top: 8px; }
+.manual-health select, .manual-health textarea { width: 100%; border: 1px solid #cbd5e1; border-radius: 6px; background: white; color: #334155; padding: 7px; font-size: 10px; }
+.manual-health textarea { min-height: 54px; resize: vertical; }
+
+.governance-tabs { display: flex; gap: 5px; overflow-x: auto; padding: 5px; border: 1px solid var(--line); border-radius: 10px; background: white; }
+.governance-tabs button { flex: 1; min-width: 150px; min-height: 36px; border: 0; border-radius: 7px; color: #64748b; background: transparent; font-size: 10px; font-weight: 750; }
+.governance-tabs button.active { color: var(--blue); background: #eff6ff; box-shadow: inset 0 0 0 1px #bfdbfe; }
+.decision-editor-grid, .dependency-cards, .readiness-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+.decision-editor, .dependency-cards article, .readiness-grid article { border: 1px solid var(--line); border-radius: 10px; padding: 14px; background: white; }
+.decision-editor { display: grid; gap: 10px; }
+.decision-editor label, .readiness-grid label, .readiness-decision label, .coverage-panel label, .stakeholder-task label, .governance-risks label { display: grid; gap: 4px; color: #64748b; font-size: 9px; font-weight: 750; }
+.decision-editor input, .decision-editor select, .decision-editor textarea, .readiness-grid input, .readiness-grid select, .readiness-grid textarea, .readiness-decision input, .readiness-decision select, .readiness-decision textarea, .coverage-panel input, .coverage-panel select, .coverage-panel textarea, .stakeholder-task input, .governance-risks input, .governance-risks select { width: 100%; min-height: 35px; border: 1px solid #cbd5e1; border-radius: 7px; background: white; color: #334155; padding: 7px 9px; font-size: 11px; }
+.decision-editor textarea, .readiness-grid textarea, .readiness-decision textarea, .coverage-panel textarea { min-height: 58px; resize: vertical; line-height: 1.4; }
+.decision-alerts { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 4px; }
+.decision-alerts span { border-radius: 999px; padding: 3px 6px; color: #92400e; background: #fef3c7; font-size: 8px; font-weight: 750; }
+.decision-alerts .danger { color: #b91c1c; background: #fee2e2; }
+.dependency-cards article h3, .readiness-grid article h3 { margin: 10px 0; font-size: 13px; line-height: 1.35; }
+.dependency-cards dl { grid-template-columns: 1fr 1fr; }
+.dependency-cards dd button { border: 0; background: #eff6ff; color: var(--blue); border-radius: 4px; padding: 2px 5px; margin: 1px 3px 1px 0; font-size: 9px; font-weight: 800; }
+.critical-chain { display: grid; grid-template-columns: repeat(10, 1fr); overflow-x: auto; padding: 12px 3px 20px; }
+.critical-chain > div { min-width: 145px; position: relative; display: grid; justify-items: center; text-align: center; }
+.chain-index { width: 27px; height: 27px; z-index: 2; display: grid; place-items: center; border-radius: 50%; color: white; background: var(--blue); border: 4px solid #dbeafe; font-size: 9px; font-weight: 850; box-sizing: content-box; }
+.critical-chain button { border: 0; background: transparent; color: inherit; display: grid; gap: 5px; padding: 8px 6px; }
+.critical-chain b { font-size: 10px; line-height: 1.35; }
+.critical-chain small { color: #64748b; font-size: 8px; line-height: 1.4; }
+.critical-chain i { position: absolute; height: 2px; width: 100%; top: 17px; left: 50%; background: #bfdbfe; }
+.subsection-title { margin: 10px 0; font-size: 13px; }
+.parallel-prereqs { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; }
+.parallel-prereqs button { display: flex; gap: 8px; align-items: center; border: 1px solid var(--line); border-radius: 8px; background: #f8fafc; color: inherit; padding: 10px; text-align: left; }
+.parallel-prereqs button > span:last-child { display: grid; gap: 3px; }
+.parallel-prereqs b { font-size: 11px; }
+.parallel-prereqs small { color: #64748b; font-size: 9px; }
+.stakeholder-groups { display: grid; gap: 12px; }
+.stakeholder-groups > article { border: 1px solid var(--line); border-radius: 10px; overflow: hidden; }
+.stakeholder-groups > article > header { display: flex; justify-content: space-between; padding: 10px 13px; background: #f8fafc; border-bottom: 1px solid var(--line); }
+.stakeholder-groups h3 { margin: 0; font-size: 13px; }
+.stakeholder-task { display: grid; grid-template-columns: 1fr 420px; gap: 15px; padding: 12px; border-top: 1px solid #eef2f7; }
+.stakeholder-task:first-of-type { border-top: 0; }
+.stakeholder-task > button { display: grid; gap: 4px; border: 0; background: transparent; color: inherit; text-align: left; }
+.stakeholder-task b { font-size: 12px; }
+.stakeholder-task small { color: #64748b; font-size: 10px; }
+.stakeholder-task > div { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.readiness-grid article { display: grid; gap: 8px; }
+.readiness-decision { display: grid; grid-template-columns: 1fr 2fr 1fr; gap: 12px; margin-top: 14px; padding: 15px; border: 1px solid #c4b5fd; border-radius: 10px; background: #faf5ff; }
+.readiness-decision h3, .readiness-decision p { grid-column: 1 / -1; margin: 0; }
+.readiness-decision p { color: #6b21a8; font-size: 10px; }
+.coverage-panel { max-width: 850px; display: grid; gap: 13px; }
+.coverage-result { display: grid; gap: 4px; padding: 15px; border: 1px solid #bfdbfe; border-radius: 9px; background: #eff6ff; }
+.coverage-result span { color: #64748b; text-transform: uppercase; font-size: 9px; font-weight: 800; }
+.coverage-result strong { font-size: 28px; }
+.coverage-result small { color: #475569; font-size: 10px; }
+.coverage-result.invalid { border-color: #fecaca; background: #fef2f2; }
+.coverage-result.invalid strong, .coverage-result.invalid small { color: #b91c1c; }
+.coverage-panel > p { color: #64748b; font-size: 10px; }
+.governance-risks { grid-template-columns: 1fr 1fr; }
+.governance-risks .risk-card { display: grid; gap: 10px; }
+.governance-risks .card-top > div { display: flex; gap: 4px; }
+.meeting-actions { display: flex; gap: 7px; }
+.meeting-actions select { min-height: 36px; max-width: 220px; border: 1px solid #cbd5e1; border-radius: 7px; background: white; color: #334155; padding: 0 8px; font-size: 10px; }
 
 @media (max-width: 1550px) {
   .topbar { gap: 14px; padding-inline: 18px; }
@@ -327,6 +400,7 @@ dd { margin: 0; color: #475569; font-size: 9px; line-height: 1.35; }
   .milestone-table > div:nth-child(4) { border-left: 0; }
   .cards-row { grid-template-columns: repeat(3, 1fr); }
   .meeting-grid { grid-template-columns: repeat(3, 1fr); }
+  .stakeholder-task { grid-template-columns: 1fr 340px; }
 }
 
 @media (max-width: 900px) {
@@ -355,6 +429,11 @@ dd { margin: 0; color: #475569; font-size: 9px; line-height: 1.35; }
   .focus-row select { grid-column: 4; grid-row: 1 / span 2; }
   .status-review-list { grid-template-columns: 1fr; }
   .weekly-summary { grid-template-columns: repeat(3, 1fr); }
+  .decision-editor-grid, .dependency-cards, .readiness-grid, .governance-risks { grid-template-columns: 1fr; }
+  .parallel-prereqs { grid-template-columns: 1fr 1fr; }
+  .stakeholder-task { grid-template-columns: 1fr; }
+  .readiness-decision { grid-template-columns: 1fr; }
+  .readiness-decision h3, .readiness-decision p { grid-column: auto; }
 }
 
 @media (max-width: 600px) {
@@ -384,4 +463,6 @@ dd { margin: 0; color: #475569; font-size: 9px; line-height: 1.35; }
   .status-review-list select { grid-column: 2; }
   .drawer footer { flex-wrap: wrap; }
   .drawer-archive { margin-right: 0; }
+  .upcoming-critical, .parallel-prereqs { grid-template-columns: 1fr; }
+  .meeting-actions { align-items: stretch; flex-direction: column; }
 }

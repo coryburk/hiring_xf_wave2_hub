@@ -41,6 +41,8 @@ const task = (input: Pick<Task, 'id' | 'title' | 'workstreamId' | 'priority' | '
   followUpDate: '',
   waitingOn: '',
   evidenceLink: '',
+  acceptedOwner: '',
+  confirmedCommitmentDate: '',
   lastUpdated: '2026-12-09',
   completionDate: null,
   archived: false,
@@ -88,6 +90,10 @@ const decision = (input: Pick<Decision, 'id' | 'title' | 'targetDate' | 'linkedT
   status: 'Not verified',
   dateConfidence: input.targetDate ? 'Proposed' : 'To be confirmed',
   outcome: '',
+  options: '',
+  decisionDate: '',
+  rationale: '',
+  nextAction: '',
   ...input,
 })
 
@@ -111,6 +117,16 @@ const riskDescriptions = [
   ['R07', 'Current activation infrastructure requires centralized OTA support.', 'enablement'],
 ] as const
 
+const proposedRiskLinks: Record<string, { tasks: string[]; milestones: string[] }> = {
+  R01: { tasks: ['T08', 'T10', 'T21'], milestones: ['M03', 'M04'] },
+  R02: { tasks: ['T01', 'T03', 'T04'], milestones: ['M01'] },
+  R03: { tasks: ['T05', 'T07', 'T21'], milestones: ['M02', 'M03'] },
+  R04: { tasks: ['T13', 'T23'], milestones: ['M05'] },
+  R05: { tasks: ['T14', 'T21'], milestones: ['M03', 'M04'] },
+  R06: { tasks: ['T11', 'T12'], milestones: [] },
+  R07: { tasks: ['T08', 'T09', 'T10'], milestones: ['M02', 'M03'] },
+}
+
 export const risks: Risk[] = riskDescriptions.map(([id, description, workstreamId], index) => ({
   id,
   description,
@@ -123,15 +139,59 @@ export const risks: Risk[] = riskDescriptions.map(([id, description, workstreamI
   targetDate: index < 3 ? '2026-12-18' : '2027-01-08',
   status: 'Planning risk',
   linkedIds: [],
+  linkedTaskIds: proposedRiskLinks[id].tasks,
+  linkedMilestoneIds: proposedRiskLinks[id].milestones,
+  linkageStatus: 'Proposed planning links',
+  mitigationActions: '',
+  mitigationStatus: 'Not verified',
+  followUpDate: '',
+  escalationRequired: '',
   archived: false,
 }))
 
+export const readiness = {
+  dimensions: [
+    'Leadership alignment',
+    'Recruiter readiness',
+    'Interviewer population validation',
+    'Training completion',
+    'BrightHire activation',
+    'Interview planning resources',
+    'Governance and measurement',
+    'Outstanding critical blockers',
+  ].map((name, index) => ({
+    id: `RD${String(index + 1).padStart(2, '0')}`,
+    name,
+    criterion: '',
+    owner: '',
+    evidence: '',
+    status: 'Not verified' as const,
+    outstandingAction: '',
+  })),
+  decision: 'Not assessed' as const,
+  rationale: '',
+  decisionDate: '',
+}
+
+export const coverage = {
+  definition: '',
+  eligibleRequisitions: null,
+  coveredRequisitions: null,
+  targetPercentage: 80,
+  reportingDate: '',
+  dataSource: 'Visier',
+  verificationStatus: 'Not verified' as const,
+  notes: '',
+}
+
 export const initialData: AppData = {
-  version: 3,
+  version: 4,
   tasks,
   milestones,
   workstreams,
   decisions,
   risks,
+  readiness,
+  coverage,
   preferences: { selectedWeek: currentWeekIndex(), workstreamFilter: 'all' },
 }

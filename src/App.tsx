@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { currentWeekIndex, initialData, weeks } from './data'
-import { formatDate, hasOutstandingDependency, isOverdue, isWaitingOnOthers, metrics, milestoneHealth, tasksToCsv, todayIso, toggleTaskCompletion, withTaskStatus } from './logic'
+import { coveragePercentage, downstreamTasks, formatDate, hasOutstandingDependency, isOverdue, isWaitingOnOthers, metrics, milestoneHealth, milestoneHealthDetails, tasksToCsv, todayIso, toggleTaskCompletion, withTaskStatus, wouldCreateDependencyCycle } from './logic'
 import type { AppData, Decision, Risk, Task, TaskStatus, ViewId } from './types'
 
 const STORAGE_KEY = 'hiring-transformation-pm-command-center-v1'
@@ -28,12 +28,55 @@ function normalizePhase3Task(task: Task): Task {
     followUpDate: task.followUpDate ?? '',
     waitingOn: task.waitingOn ?? '',
     evidenceLink: task.evidenceLink ?? '',
+    acceptedOwner: task.acceptedOwner ?? '',
+    confirmedCommitmentDate: task.confirmedCommitmentDate ?? '',
   }
 }
 
-function migratePhase3(raw: Record<string, unknown>): AppData {
-  const parsed = raw as unknown as Omit<AppData, 'version' | 'tasks'> & { tasks: Task[] }
-  return { ...parsed, version: 3, tasks: parsed.tasks.map(normalizePhase3Task) }
+function migratePhase3(raw: Record<string, unknown>): Record<string, unknown> {
+  const tasks = Array.isArray(raw.tasks) ? raw.tasks as Task[] : []
+  return { ...raw, version: 3, tasks: tasks.map(normalizePhase3Task) }
+}
+
+function migratePhase4(raw: Record<string, unknown>): AppData {
+  const seed = cloneInitial()
+  const tasks = Array.isArray(raw.tasks) ? (raw.tasks as Task[]).map(normalizePhase3Task) : seed.tasks
+  const milestones = Array.isArray(raw.milestones) ? (raw.milestones as AppData['milestones']).map(milestone => ({
+    ...milestone,
+    manualHealth: milestone.manualHealth ?? '',
+    manualHealthExplanation: milestone.manualHealthExplanation ?? '',
+  })) : seed.milestones
+  const decisions = Array.isArray(raw.decisions) ? (raw.decisions as Decision[]).map(decision => ({
+    ...decision,
+    options: decision.options ?? '',
+    decisionDate: decision.decisionDate ?? '',
+    rationale: decision.rationale ?? '',
+    nextAction: decision.nextAction ?? '',
+  })) : seed.decisions
+  const risks = Array.isArray(raw.risks) ? (raw.risks as Risk[]).map(risk => {
+    const proposed = seed.risks.find(item => item.id === risk.id)
+    return {
+      ...risk,
+      linkedTaskIds: risk.linkedTaskIds ?? proposed?.linkedTaskIds ?? [],
+      linkedMilestoneIds: risk.linkedMilestoneIds ?? proposed?.linkedMilestoneIds ?? [],
+      linkageStatus: risk.linkageStatus ?? 'Proposed planning links',
+      mitigationActions: risk.mitigationActions ?? '',
+      mitigationStatus: risk.mitigationStatus ?? 'Not verified',
+      followUpDate: risk.followUpDate ?? '',
+      escalationRequired: risk.escalationRequired ?? '',
+    }
+  }) : seed.risks
+  return {
+    ...seed,
+    ...(raw as Partial<AppData>),
+    version: 4,
+    tasks,
+    milestones,
+    decisions,
+    risks,
+    readiness: (raw.readiness as AppData['readiness'] | undefined) ?? seed.readiness,
+    coverage: (raw.coverage as AppData['coverage'] | undefined) ?? seed.coverage,
+  }
 }
 
 function migratePhase1(raw: Record<string, unknown>): AppData {
@@ -77,10 +120,15 @@ function loadData(): { data: AppData; persistent: boolean; message?: string } {
     if (parsed.version === 2) {
       const backupKey = `${STORAGE_KEY}-phase2-backup`
       if (!localStorage.getItem(backupKey)) localStorage.setItem(backupKey, saved)
-      return { data: migratePhase3(parsed), persistent: true, message: 'A Phase 2 backup was created locally. Daily execution fields were added without changing task statuses or user data.' }
+      return { data: migratePhase4(migratePhase3(parsed)), persistent: true, message: 'A Phase 2 backup was created locally. Daily execution and governance fields were added without changing task statuses or user data.' }
     }
-    if (parsed.version !== 3) throw new Error('Unsupported backup')
-    return { data: migratePhase3(parsed), persistent: true }
+    if (parsed.version === 3) {
+      const backupKey = `${STORAGE_KEY}-phase3-backup`
+      if (!localStorage.getItem(backupKey)) localStorage.setItem(backupKey, saved)
+      return { data: migratePhase4(parsed), persistent: true, message: 'A Phase 3 backup was created locally. Strategic governance fields were added without replacing production records.' }
+    }
+    if (parsed.version !== 4) throw new Error('Unsupported backup')
+    return { data: migratePhase4(parsed), persistent: true }
   } catch {
     return { data: cloneInitial(), persistent: false, message: 'Browser storage is unavailable. Changes are session-only.' }
   }
@@ -117,6 +165,9 @@ function Empty({ children }: { children: React.ReactNode }) {
 function CommandCenter({ data, setData, openTask, setView, openTaskView }: { data: AppData; setData: React.Dispatch<React.SetStateAction<AppData>>; openTask: (task: Task) => void; setView: (v: ViewId) => void; openTaskView: (view: string) => void }) {
   const m = metrics(data)
   const today = todayIso()
+  const nearTerm = new Date(`${today}T12:00:00`)
+  nearTerm.setDate(nearTerm.getDate() + 7)
+  const nearTermEnd = nearTerm.toISOString().slice(0, 10)
   const nextMilestone = [...data.milestones].filter(item => item.date >= today).sort((a, b) => a.date.localeCompare(b.date))[0]
   const focusRank = (task: Task) => {
     if (task.priority === 'P0' && isOverdue(task, today)) return 0
@@ -125,15 +176,32 @@ function CommandCenter({ data, setData, openTask, setView, openTaskView }: { dat
     if (task.priority === 'P0' && task.dueDate > today) return 3
     return 4
   }
-  const focus = data.tasks.filter(task => !task.archived && !['Done', 'Deferred'].includes(task.status) && (
+  const focusCandidates = data.tasks.filter(task => !task.archived && !['Done', 'Deferred'].includes(task.status) && (
     isOverdue(task, today) || task.status === 'Blocked' || task.dueDate === today || task.priority === 'P0' ||
     Boolean(task.followUpDate && task.followUpDate <= today)
-  )).sort((a, b) => focusRank(a) - focusRank(b) || a.dueDate.localeCompare(b.dueDate))
+  ))
+  const ready = focusCandidates.filter(task => task.status === 'Blocked' || !isWaitingOnOthers(task, data.tasks)).filter(task =>
+    isOverdue(task, today) || task.status === 'Blocked' || task.dueDate === today ||
+    (task.priority === 'P0' && task.dueDate <= nearTermEnd) || task.followUpDate === today
+  ).sort((a, b) => focusRank(a) - focusRank(b) || a.dueDate.localeCompare(b.dueDate))
+  const waiting = data.tasks.filter(task => !task.archived && !['Done', 'Deferred', 'Blocked'].includes(task.status) &&
+    isWaitingOnOthers(task, data.tasks) && (
+      task.dueDate <= nearTermEnd || Boolean(task.followUpDate && task.followUpDate <= nearTermEnd)
+    )).sort((a, b) => (a.followUpDate || a.dueDate).localeCompare(b.followUpDate || b.dueDate))
+  const upcomingCriticalTasks = data.tasks.filter(task => !task.archived && !['Done', 'Deferred'].includes(task.status) && task.priority === 'P0' && task.dueDate > nearTermEnd).sort((a, b) => a.dueDate.localeCompare(b.dueDate))
+  const upcomingCriticalMilestones = data.milestones.filter(milestone => milestone.date > nearTermEnd).sort((a, b) => a.date.localeCompare(b.date))
   const openDecisions = data.decisions.filter(decision => !['Resolved', 'Deferred'].includes(decision.status)).slice(0, 4)
   const unresolvedRisks = data.risks.filter(risk => !risk.archived && risk.status !== 'Resolved' && ['High', 'Critical'].includes(risk.severity))
   const readiness = data.milestones.find(milestone => milestone.id === 'M03')
   const updateStatus = (id: string, status: TaskStatus) => setData(current => ({ ...current, tasks: current.tasks.map(task => task.id === id ? withTaskStatus(task, status) : task) }))
   const toggle = (id: string) => setData(current => ({ ...current, tasks: current.tasks.map(task => task.id === id ? toggleTaskCompletion(task) : task) }))
+  const focusRows = (tasks: Task[], state: 'ready' | 'waiting') => tasks.length ? tasks.map(task => <div className="focus-row" key={task.id}>
+    <input aria-label={`Mark ${task.title} complete`} type="checkbox" checked={task.status === 'Done'} onChange={() => toggle(task.id)}/>
+    <span className={`priority ${task.priority}`}>{task.priority}</span>
+    <button className="focus-title" onClick={() => openTask(task)}><b>{task.title}</b><small>{task.id} · Due {formatDate(task.dueDate)} · {task.pmRole} · {task.owner}{task.nextAction ? ` · Next: ${task.nextAction}` : ''}{task.waitingOn ? ` · Waiting on: ${task.waitingOn}` : ''}</small></button>
+    <span className={`action-state ${task.status === 'Blocked' ? 'blocked' : state}`}>{task.status === 'Blocked' ? 'PM intervention' : state === 'waiting' ? 'Waiting on prerequisite' : 'Ready to act'}</span>
+    <select aria-label={`Status for ${task.id}`} value={task.status} onChange={event => updateStatus(task.id, event.target.value as TaskStatus)}>{statuses.map(status => <option key={status}>{status}</option>)}</select>
+  </div>) : <Empty>No responsibilities in this category.</Empty>
   return <div className="page-stack">
     <div className="page-intro"><div><span className="eyebrow">Personal execution workspace</span><h1>Command Center</h1><p>TA-led execution with OTA program orchestration. Complements Monday.com and the Activation Dashboard.</p></div><div className="as-of">Planning horizon<br/><strong>Dec 7, 2026 – Jan 31, 2027</strong></div></div>
     <div className="kpi-grid">
@@ -148,18 +216,10 @@ function CommandCenter({ data, setData, openTask, setView, openTaskView }: { dat
       <div className="milestone-strip">{data.milestones.map((item, i) => <button className="milestone-item" key={item.id} onClick={() => setView('timeline')}><span className="milestone-node">{i + 1}</span><span><b>{formatDate(item.date).replace(', 2026', '').replace(', 2027', '')}</b><small>{item.title}</small><Confidence value={item.confidence} /></span></button>)}</div>
     </Section>
     <div className="dashboard-grid">
-      <Section title="Focus Today" eyebrow={`${focus.length} actionable priorities · ${formatDate(today)}`} className="span-2">
-        <div className="focus-list">{focus.length ? focus.map(task => {
-          const dependency = hasOutstandingDependency(task, data.tasks)
-          const actionState = task.status === 'Blocked' ? 'Explicitly blocked' : dependency ? 'Waiting on dependency' : 'Ready to act'
-          return <div className="focus-row" key={task.id}>
-            <input aria-label={`Mark ${task.title} complete`} type="checkbox" checked={task.status === 'Done'} onChange={() => toggle(task.id)}/>
-            <span className={`priority ${task.priority}`}>{task.priority}</span>
-            <button className="focus-title" onClick={() => openTask(task)}><b>{task.title}</b><small>{task.id} · Due {formatDate(task.dueDate)} · {task.pmRole} · {task.owner}</small></button>
-            <span className={`action-state ${task.status === 'Blocked' ? 'blocked' : dependency ? 'waiting' : 'ready'}`}>{actionState}</span>
-            <select aria-label={`Status for ${task.id}`} value={task.status} onChange={event => updateStatus(task.id, event.target.value as TaskStatus)}>{statuses.map(status => <option key={status}>{status}</option>)}</select>
-          </div>
-        }) : <Empty>No items meet the immediate-focus rules.</Empty>}</div>
+      <Section title="Focus Today" eyebrow={`${ready.length + waiting.length} immediate priorities · ${formatDate(today)}`} className="span-2">
+        <div className="focus-section"><h3>Ready to Act <span>{ready.length}</span></h3><div className="focus-list">{focusRows(ready, 'ready')}</div></div>
+        <div className="focus-section"><h3>Waiting on Dependencies <span>{waiting.length}</span></h3><div className="focus-list">{focusRows(waiting, 'waiting')}</div></div>
+        <div className="focus-section"><h3>Upcoming Critical Path <span>{upcomingCriticalTasks.length + upcomingCriticalMilestones.length}</span></h3><div className="upcoming-critical">{upcomingCriticalTasks.map(task => <button key={task.id} onClick={() => openTask(task)}><span className={`priority ${task.priority}`}>{task.priority}</span><span><b>{task.id} · {task.title}</b><small>{formatDate(task.dueDate)} · {task.pmRole} · {task.owner}</small></span><StatusPill value={task.status}/></button>)}{upcomingCriticalMilestones.map(milestone => <button key={milestone.id} onClick={() => setView('timeline')}><span className="id-badge">{milestone.id}</span><span><b>{milestone.title}</b><small>{formatDate(milestone.date)} · {milestone.confidence}</small></span><StatusPill value={milestoneHealth(milestone, data)}/></button>)}</div></div>
       </Section>
       <Section title="Decisions Requiring Alignment" eyebrow="Open register" action={<button className="link-button" onClick={() => setView('decisions')}>View all</button>}>
         <div className="compact-list">{openDecisions.map(decision => <div key={decision.id}><span className="id-badge">{decision.id}</span><b>{decision.title}</b><small>{decision.owner} · {formatDate(decision.targetDate)}</small></div>)}</div>
@@ -199,7 +259,10 @@ function Timeline({ data, setData, openTask }: { data: AppData; setData: React.D
       </div></div>
     </Section>
     <Section title="Milestone register" eyebrow="Dates and derived health">
-      <div className="cards-row">{data.milestones.map(m => <article className="milestone-card" key={m.id}><div><span className="id-badge">{m.id}</span><Confidence value={m.confidence} /></div><h3>{m.title}</h3><p>{formatDate(m.date)}{m.endDate ? ` – ${formatDate(m.endDate)}` : ''}</p><StatusPill value={milestoneHealth(m, data)} />{m.businessOutcome && <label className="coverage-input">Verified actual coverage<input aria-label="Verified actual requisition coverage percentage" type="number" min="0" max="100" placeholder="Unknown" value={m.actualValue ?? ''} onChange={event => setData(current => ({ ...current, milestones: current.milestones.map(item => item.id === m.id ? { ...item, actualValue: event.target.value === '' ? null : Number(event.target.value) } : item) }))}/><span>%</span></label>}</article>)}</div>
+      <div className="cards-row milestone-health-cards">{data.milestones.map(milestone => {
+        const details = milestoneHealthDetails(milestone, data)
+        return <article className="milestone-card" key={milestone.id}><div><span className="id-badge">{milestone.id}</span><Confidence value={milestone.confidence} /></div><h3>{milestone.title}</h3><p>{formatDate(milestone.date)}{milestone.endDate ? ` – ${formatDate(milestone.endDate)}` : ''}</p><div className="health-line"><StatusPill value={details.health}/><small>{details.source}</small></div><p className="health-reason">{details.reason}</p><label className="manual-health">Manual assessment<select value={milestone.manualHealth ?? ''} onChange={event => setData(current => ({ ...current, milestones: current.milestones.map(item => item.id === milestone.id ? { ...item, manualHealth: event.target.value as typeof milestone.manualHealth } : item) }))}><option value="">Use system-derived</option><option>Not verified</option><option>On track</option><option>At risk</option><option>Blocked</option></select></label><label className="manual-health">Required explanation<textarea value={milestone.manualHealthExplanation ?? ''} onChange={event => setData(current => ({ ...current, milestones: current.milestones.map(item => item.id === milestone.id ? { ...item, manualHealthExplanation: event.target.value } : item) }))} placeholder="Required when manual assessment is selected"/></label></article>
+      })}</div>
     </Section>
   </div>
 }
@@ -210,6 +273,7 @@ function Weekly({ data, setData, openTask }: { data: AppData; setData: React.Dis
   const [quickFilter, setQuickFilter] = useState('all')
   const [reviewMode, setReviewMode] = useState(false)
   const [copied, setCopied] = useState(false)
+  const [meetingWorkstream, setMeetingWorkstream] = useState('all')
   const active = data.tasks.filter(task => !task.archived)
   const due = active.filter(task => task.dueDate >= week.start && task.dueDate <= week.end)
   const carryover = active.filter(task => task.dueDate < week.start && !['Done', 'Deferred'].includes(task.status))
@@ -232,19 +296,31 @@ function Weekly({ data, setData, openTask }: { data: AppData; setData: React.Dis
   }
   const initialTasks = data.tasks.filter(task => /^T(0[1-9]|1\d|2[0-4])$/.test(task.id))
   const reviewedCount = initialTasks.filter(task => task.status !== 'Not verified').length
-  const unconfirmedOwners = active.filter(task => /confirm|to be confirmed/i.test(task.owner) && !['Done', 'Deferred'].includes(task.status))
-  const stakeholderCommitments = active.filter(task => task.pmRole !== 'Own' && isOverdue(task))
-  const upcomingMilestones = data.milestones.filter(milestone => milestone.date >= week.start).sort((a, b) => a.date.localeCompare(b.date)).slice(0, 3)
-  const blockers = active.filter(task => task.status === 'Blocked')
-  const followUps = active.filter(task => task.followUpDate && task.followUpDate <= week.end && task.status !== 'Done')
+  const meetingTasks = active.filter(task => meetingWorkstream === 'all' || task.workstreamId === meetingWorkstream)
+  const meetingTaskIds = new Set(meetingTasks.map(task => task.id))
+  const meetingDecisions = data.decisions.filter(decision => !['Resolved', 'Deferred'].includes(decision.status) && decision.linkedTaskIds.some(id => meetingTaskIds.has(id)))
+  const unconfirmedOwners = meetingTasks.filter(task => /confirm|to be confirmed/i.test(task.owner) && !['Done', 'Deferred'].includes(task.status))
+  const stakeholderCommitments = meetingTasks.filter(task => task.pmRole !== 'Own' && isOverdue(task))
+  const upcomingMilestones = data.milestones.filter(milestone => milestone.date >= week.start && (meetingWorkstream === 'all' || milestone.workstreamIds.includes(meetingWorkstream))).sort((a, b) => a.date.localeCompare(b.date)).slice(0, 3)
+  const blockers = meetingTasks.filter(task => task.status === 'Blocked')
+  const followUps = meetingTasks.filter(task => task.followUpDate && task.followUpDate <= week.end && task.status !== 'Done')
+  const progressSinceReview = meetingTasks.filter(task => task.completionDate && task.completionDate >= week.start && task.completionDate <= week.end)
+  const criticalDependencies = meetingTasks.filter(task => hasOutstandingDependency(task, data.tasks) && (task.priority === 'P0' || task.dueDate <= week.end))
+  const meetingRisks = data.risks.filter(risk => !risk.archived && risk.status !== 'Resolved' && (meetingWorkstream === 'all' || risk.workstreamId === meetingWorkstream))
+  const confirmedCommitments = meetingTasks.filter(task => task.acceptedOwner && task.confirmedCommitmentDate)
   const meetingSummary = [
     `Hiring Transformation meeting prep — ${week.label}`,
-    `Open decisions: ${data.decisions.filter(decision => !['Resolved', 'Deferred'].includes(decision.status)).map(decision => `${decision.id} ${decision.title}`).join('; ') || 'None'}`,
+    `Workstream: ${meetingWorkstream === 'all' ? 'All workstreams' : data.workstreams.find(item => item.id === meetingWorkstream)?.name}`,
+    `Progress since previous review: ${progressSinceReview.map(task => `${task.id} completed ${formatDate(task.completionDate!)}`).join('; ') || 'No completed tasks recorded in this period'}`,
+    `Upcoming milestones: ${upcomingMilestones.map(milestone => `${milestone.id} ${formatDate(milestone.date)} ${milestone.title} (${milestone.confidence})`).join('; ') || 'None'}`,
+    `Decisions required: ${meetingDecisions.map(decision => `${decision.id} ${decision.title}`).join('; ') || 'None'}`,
+    `Critical dependencies: ${criticalDependencies.map(task => `${task.id} waiting on ${task.dependencyIds.filter(id => data.tasks.find(item => item.id === id)?.status !== 'Done').join(', ')}`).join('; ') || 'None'}`,
+    `Stakeholder follow-ups: ${followUps.map(task => `${task.id} ${formatDate(task.followUpDate)} ${task.waitingOn || task.owner}`).join('; ') || 'None'}`,
     `Unconfirmed accountable owners: ${unconfirmedOwners.map(task => `${task.id} ${task.owner}`).join('; ') || 'None'}`,
     `Overdue stakeholder commitments: ${stakeholderCommitments.map(task => `${task.id} ${task.title}`).join('; ') || 'None'}`,
-    `Upcoming milestones: ${upcomingMilestones.map(milestone => `${milestone.id} ${formatDate(milestone.date)} ${milestone.title}`).join('; ') || 'None'}`,
-    `Explicit blockers: ${blockers.map(task => `${task.id} ${task.title}`).join('; ') || 'None'}`,
-    `Outstanding follow-ups: ${followUps.map(task => `${task.id} ${formatDate(task.followUpDate)} ${task.waitingOn || task.title}`).join('; ') || 'None'}`,
+    `Risks and blockers: ${[...meetingRisks.map(risk => `${risk.id} ${risk.description} (${risk.status})`), ...blockers.map(task => `${task.id} explicitly blocked`)].join('; ') || 'None'}`,
+    `Confirmed commitments: ${confirmedCommitments.map(task => `${task.id} ${task.acceptedOwner} by ${formatDate(task.confirmedCommitmentDate)}`).join('; ') || 'None recorded'}`,
+    `Proposed discussion priorities: ${[meetingDecisions.length && 'decision alignment', criticalDependencies.length && 'critical dependencies', unconfirmedOwners.length && 'ownership confirmation', meetingRisks.length && 'risk mitigation'].filter(Boolean).join(', ') || 'No priority inferred from current records'}`,
   ].join('\n')
   const deadlineDays = Array.from({ length: 7 }, (_, offset) => {
     const date = new Date(`${week.start}T12:00:00`)
@@ -274,8 +350,8 @@ function Weekly({ data, setData, openTask }: { data: AppData; setData: React.Dis
       <Section title="Decisions requiring alignment" eyebrow={`${decisions.length} open for this period`}><div className="compact-list">{decisions.length ? decisions.map(decision => <div key={decision.id}><span className="id-badge">{decision.id}</span><b>{decision.title}</b><small>{decision.owner} · {formatDate(decision.targetDate)}</small></div>) : <Empty>No decisions target this week.</Empty>}</div></Section>
       <Section title="Completed this week" eyebrow="Based on completion date">{group('Completed records', completed, 'Completed')}</Section>
     </div>
-    <Section title="Meeting Prep" eyebrow="Facilitate decisions and accountability" action={<button className="secondary" onClick={async () => { await navigator.clipboard.writeText(meetingSummary); setCopied(true); window.setTimeout(() => setCopied(false), 1800) }}>{copied ? 'Copied' : 'Copy summary'}</button>}>
-      <div className="meeting-grid"><div><span>Open decisions</span><b>{data.decisions.filter(decision => !['Resolved', 'Deferred'].includes(decision.status)).length}</b></div><div><span>Unconfirmed owners</span><b>{unconfirmedOwners.length}</b></div><div><span>Overdue stakeholder commitments</span><b>{stakeholderCommitments.length}</b></div><div><span>Upcoming milestones</span><b>{upcomingMilestones.length}</b></div><div><span>Explicit blockers</span><b>{blockers.length}</b></div><div><span>Outstanding follow-ups</span><b>{followUps.length}</b></div></div>
+    <Section title="Meeting Prep" eyebrow="Actual records · confirmed commitments distinguished from proposed dates" action={<div className="meeting-actions"><select aria-label="Meeting prep workstream" value={meetingWorkstream} onChange={event => setMeetingWorkstream(event.target.value)}><option value="all">All workstreams</option>{data.workstreams.map(workstream => <option key={workstream.id} value={workstream.id}>{workstream.name}</option>)}</select><button className="secondary" onClick={async () => { if (navigator.clipboard) await navigator.clipboard.writeText(meetingSummary); setCopied(true); window.setTimeout(() => setCopied(false), 1800) }}>{copied ? 'Copied' : 'Copy summary'}</button></div>}>
+      <div className="meeting-grid"><div><span>Progress recorded</span><b>{progressSinceReview.length}</b></div><div><span>Decisions required</span><b>{meetingDecisions.length}</b></div><div><span>Critical dependencies</span><b>{criticalDependencies.length}</b></div><div><span>Unconfirmed owners</span><b>{unconfirmedOwners.length}</b></div><div><span>Risks and blockers</span><b>{meetingRisks.length + blockers.length}</b></div><div><span>Follow-ups</span><b>{followUps.length}</b></div></div>
       <pre className="meeting-preview">{meetingSummary}</pre>
     </Section>
   </div>
@@ -320,18 +396,57 @@ function TaskRegister({ data, setData, openTask, addTask, quickView, setQuickVie
   </div>
 }
 
-function DecisionsView({ data, setData }: { data: AppData; setData: React.Dispatch<React.SetStateAction<AppData>> }) {
-  const updateDecision = (id: string, status: Decision['status']) => setData(d => ({ ...d, decisions: d.decisions.map(x => x.id === id ? { ...x, status } : x) }))
-  const deps = data.tasks.filter(t => t.dependencyIds.length)
-  return <div className="page-stack"><div className="page-intro"><div><span className="eyebrow">Alignment register</span><h1>Decisions & Dependencies</h1><p>Separate outstanding prerequisites from explicitly blocked work.</p></div></div>
-    <Section title="Decision register" eyebrow={`${data.decisions.filter(d => d.status !== 'Resolved').length} unresolved`}><div className="register-cards">{data.decisions.map(d => <article key={d.id}><div className="card-top"><span className="id-badge">{d.id}</span><select aria-label={`Status for ${d.id}`} value={d.status} onChange={e => updateDecision(d.id, e.target.value as Decision['status'])}><option>Not verified</option><option>Open</option><option>In review</option><option>Resolved</option><option>Deferred</option></select></div><h3>{d.title}</h3><p>{d.context}</p><dl><div><dt>Decision owner</dt><dd>{d.owner}</dd></div><div><dt>Target date</dt><dd>{formatDate(d.targetDate)}<br/><Confidence value={d.dateConfidence}/></dd></div><div><dt>Stakeholders</dt><dd>{d.stakeholders}</dd></div><div><dt>Linked tasks</dt><dd>{d.linkedTaskIds.join(', ')}</dd></div><div className="wide"><dt>Downstream impact</dt><dd>{d.downstreamImpact}</dd></div><div className="wide"><dt>Outcome</dt><dd>{d.outcome || 'Not recorded'}</dd></div></dl></article>)}</div></Section>
-    <Section title="Dependency view" eyebrow="Task-to-task prerequisites"><div className="table-scroll"><table><thead><tr><th>Prerequisite task</th><th>Dependent task</th><th>Dependency status</th><th>Accountable owner</th><th>Potential impact</th></tr></thead><tbody>{deps.flatMap(t => t.dependencyIds.map(id => { const before = data.tasks.find(x => x.id === id); return <tr key={`${id}-${t.id}`}><td><b>{id}</b> · {before?.title ?? 'Task not found'}</td><td><b>{t.id}</b> · {t.title}</td><td><StatusPill value={before?.status === 'Done' ? 'Complete' : 'Outstanding'}/></td><td>{t.owner}</td><td>{t.priority === 'P0' ? 'Critical path / milestone timing' : 'Dependent execution timing'}</td></tr> }))}</tbody></table></div></Section>
-  </div>
+function DecisionsView({ data, setData, openTask, activeTab, setActiveTab }: { data: AppData; setData: React.Dispatch<React.SetStateAction<AppData>>; openTask: (task: Task) => void; activeTab: string; setActiveTab: (tab: string) => void }) {
+  const today = todayIso()
+  const currentWeek = weeks[currentWeekIndex()]
+  const updateDecision = (id: string, patch: Partial<Decision>) => setData(current => ({ ...current, decisions: current.decisions.map(decision => decision.id === id ? { ...decision, ...patch } : decision) }))
+  const addDecision = () => {
+    const next = Math.max(0, ...data.decisions.map(decision => Number(decision.id.replace(/\D/g, '')) || 0)) + 1
+    setData(current => ({ ...current, decisions: [...current.decisions, { id: `D${String(next).padStart(2, '0')}`, title: '', context: '', owner: 'To be confirmed', stakeholders: '', targetDate: '', dateConfidence: 'To be confirmed', status: 'Not verified', options: '', outcome: '', decisionDate: '', rationale: '', linkedTaskIds: [], downstreamImpact: '', nextAction: '' }] }))
+  }
+  const tabs = [['decisions', 'Decision Register'], ['dependencies', 'Dependency Intelligence'], ['critical', 'Critical Path'], ['waiting', 'Waiting on Others'], ['readiness', 'Readiness Assessment'], ['coverage', 'Coverage Outcome']]
+  const criticalIds = ['T01', 'T02', 'T03', 'T04', 'T08', 'T09', 'T10', 'T21', 'T22', 'T23']
+  const parallelIds = ['T05', 'T07', 'T14', 'T13']
+  const followUpTasks = data.tasks.filter(task => !task.archived && !['Done', 'Deferred'].includes(task.status) && (isWaitingOnOthers(task, data.tasks) || /confirm|to be confirmed/i.test(task.owner)))
+  const groups = followUpTasks.reduce<Record<string, Task[]>>((result, task) => {
+    const key = task.waitingOn || task.acceptedOwner || task.owner || 'Unassigned'
+    result[key] = [...(result[key] ?? []), task]
+    return result
+  }, {})
+  const coverage = coveragePercentage(data)
+  const content = activeTab === 'decisions' ? <Section title="Decision register" eyebrow={`${data.decisions.filter(decision => decision.status !== 'Resolved').length} unresolved`} action={<button className="primary" onClick={addDecision}>+ Add decision</button>}>
+    <div className="decision-editor-grid">{data.decisions.map(decision => {
+      const dueThisWeek = decision.targetDate >= currentWeek.start && decision.targetDate <= currentWeek.end
+      const overdue = Boolean(decision.targetDate && decision.targetDate < today && !['Resolved', 'Deferred'].includes(decision.status))
+      const unconfirmed = /confirm/i.test(decision.owner)
+      const milestoneImpact = data.milestones.some(milestone => milestone.linkedTaskIds.some(id => decision.linkedTaskIds.includes(id)) && milestone.date >= today)
+      return <article className="decision-editor" key={decision.id}><div className="card-top"><span className="id-badge">{decision.id}</span><div className="decision-alerts">{dueThisWeek && <span>Due this week</span>}{overdue && <span className="danger">Overdue</span>}{unconfirmed && <span>Owner unconfirmed</span>}{milestoneImpact && <span>Milestone impact</span>}</div></div><label>Decision required<input value={decision.title} onChange={event => updateDecision(decision.id, { title: event.target.value })}/></label><label>Context<textarea value={decision.context} onChange={event => updateDecision(decision.id, { context: event.target.value })}/></label><div className="form-grid"><label>Accountable decision owner<input value={decision.owner} onChange={event => updateDecision(decision.id, { owner: event.target.value })}/></label><label>Supporting stakeholders<input value={decision.stakeholders} onChange={event => updateDecision(decision.id, { stakeholders: event.target.value })}/></label><label>Target date<input type="date" value={decision.targetDate} onChange={event => updateDecision(decision.id, { targetDate: event.target.value })}/></label><label>Date confidence<select value={decision.dateConfidence} onChange={event => updateDecision(decision.id, { dateConfidence: event.target.value as Decision['dateConfidence'] })}><option>Agreed target</option><option>Proposed</option><option>To be confirmed</option></select></label><label>Status<select value={decision.status} onChange={event => updateDecision(decision.id, { status: event.target.value as Decision['status'] })}>{['Not verified','Open','In review','Resolved','Deferred'].map(status => <option key={status}>{status}</option>)}</select></label><label>Decision date<input type="date" value={decision.decisionDate} onChange={event => updateDecision(decision.id, { decisionDate: event.target.value })}/></label></div><label>Available options<textarea value={decision.options} onChange={event => updateDecision(decision.id, { options: event.target.value })}/></label><label>Decision outcome<textarea value={decision.outcome} onChange={event => updateDecision(decision.id, { outcome: event.target.value })} placeholder="Do not record until decided"/></label><label>Rationale<textarea value={decision.rationale} onChange={event => updateDecision(decision.id, { rationale: event.target.value })}/></label><label>Linked task IDs<input value={decision.linkedTaskIds.join(', ')} onChange={event => updateDecision(decision.id, { linkedTaskIds: event.target.value.split(',').map(value => value.trim()).filter(Boolean) })}/></label><label>Downstream impact<textarea value={decision.downstreamImpact} onChange={event => updateDecision(decision.id, { downstreamImpact: event.target.value })}/></label><label>Next action<textarea value={decision.nextAction} onChange={event => updateDecision(decision.id, { nextAction: event.target.value })}/></label></article>
+    })}</div>
+  </Section> : activeTab === 'dependencies' ? <Section title="Dependency Intelligence" eyebrow="Stable task relationships · incomplete does not mean blocked">
+    <div className="dependency-cards">{data.tasks.filter(task => !task.archived).map(task => {
+      const predecessors = task.dependencyIds.map(id => data.tasks.find(item => item.id === id)).filter(Boolean) as Task[]
+      const outstanding = predecessors.filter(item => item.status !== 'Done')
+      const downstream = downstreamTasks(task.id, data.tasks)
+      const milestones = data.milestones.filter(milestone => milestone.linkedTaskIds.includes(task.id))
+      const state = task.status === 'Blocked' ? 'Explicitly blocked' : predecessors.length && !outstanding.length ? 'Dependency satisfied' : outstanding.length ? 'Waiting on prerequisite' : 'Ready to act'
+      const impact = [...downstream.map(item => item.id), ...milestones.map(item => item.id)]
+      return <article key={task.id}><div className="card-top"><button className="table-link" onClick={() => openTask(task)}>{task.id}</button><StatusPill value={state}/></div><h3>{task.title}</h3><dl><div><dt>Required predecessors</dt><dd>{predecessors.length ? predecessors.map(item => <button key={item.id} onClick={() => openTask(item)}>{item.id}</button>) : 'None'}</dd></div><div><dt>Outstanding prerequisites</dt><dd>{outstanding.length ? outstanding.map(item => `${item.id} (${item.status})`).join(', ') : 'None'}</dd></div><div><dt>Downstream tasks</dt><dd>{downstream.length ? downstream.map(item => <button key={item.id} onClick={() => openTask(item)}>{item.id}</button>) : 'None'}</dd></div><div><dt>Linked milestones</dt><dd>{milestones.map(item => item.id).join(', ') || 'None'}</dd></div><div className="wide"><dt>Potential impact of delay</dt><dd>{impact.length ? `May affect ${impact.join(', ')}; dates are not automatically changed.` : 'No linked downstream task or milestone.'}</dd></div></dl></article>
+    })}</div>
+  </Section> : activeTab === 'critical' ? <Section title="Management-Designated Critical Path" eyebrow="P0 designation · not a mathematically calculated path">
+    <div className="critical-chain">{criticalIds.map((id, index) => { const task = data.tasks.find(item => item.id === id)!; return <div key={id}><span className="chain-index">{index + 1}</span><button onClick={() => openTask(task)}><b>{task.id} · {task.title}</b><small>Due {formatDate(task.dueDate)} · Depends on {task.dependencyIds.join(', ') || 'no recorded predecessor'} · {task.status}</small></button>{index < criticalIds.length - 1 && <i/>}</div> })}</div><h3 className="subsection-title">Parallel prerequisites</h3><div className="parallel-prereqs">{parallelIds.map(id => { const task = data.tasks.find(item => item.id === id)!; return <button key={id} onClick={() => openTask(task)}><span className={`priority ${task.priority}`}>{task.priority}</span><span><b>{task.id} · {task.title}</b><small>Existing dependencies: {task.dependencyIds.join(', ') || 'None'} · {task.status}</small></span></button> })}</div>
+  </Section> : activeTab === 'waiting' ? <Section title="Waiting on Others" eyebrow={`${followUpTasks.length} stakeholder follow-ups · TA-led execution`}>
+    <div className="stakeholder-groups">{Object.entries(groups).map(([stakeholder, tasks]) => <article key={stakeholder}><header><h3>{stakeholder}</h3><span>{tasks.length}</span></header>{tasks.map(task => <div className="stakeholder-task" key={task.id}><button onClick={() => openTask(task)}><b>{task.id} · {task.title}</b><small>Accountable: {task.owner} · Partners: {task.partners || 'None recorded'} · {hasOutstandingDependency(task, data.tasks) ? `Outstanding: ${task.dependencyIds.filter(id => data.tasks.find(item => item.id === id)?.status !== 'Done').join(', ')}` : 'No outstanding prerequisite'}</small><small>Next: {task.nextAction || 'Not recorded'} · Follow-up: {formatDate(task.followUpDate)}</small></button><div><label>Accepted ownership<input value={task.acceptedOwner} onChange={event => setData(current => ({ ...current, tasks: current.tasks.map(item => item.id === task.id ? { ...item, acceptedOwner: event.target.value, lastUpdated: todayIso() } : item) }))}/></label><label>Confirmed commitment<input type="date" value={task.confirmedCommitmentDate} onChange={event => setData(current => ({ ...current, tasks: current.tasks.map(item => item.id === task.id ? { ...item, confirmedCommitmentDate: event.target.value, lastUpdated: todayIso() } : item) }))}/></label></div></div>)}</article>)}</div>
+  </Section> : activeTab === 'readiness' ? <Section title="Go-live Readiness Assessment" eyebrow="Linked to T14, T21 and M03 · proposed dimensions">
+    <div className="readiness-grid">{data.readiness.dimensions.map(dimension => <article key={dimension.id}><div className="card-top"><span className="id-badge">{dimension.id}</span><select value={dimension.status} onChange={event => setData(current => ({ ...current, readiness: { ...current.readiness, dimensions: current.readiness.dimensions.map(item => item.id === dimension.id ? { ...item, status: event.target.value as typeof dimension.status } : item) } }))}>{['Not verified','Ready','At risk','Blocked','Not applicable'].map(status => <option key={status}>{status}</option>)}</select></div><h3>{dimension.name}</h3><label>Readiness criterion<textarea value={dimension.criterion} onChange={event => setData(current => ({ ...current, readiness: { ...current.readiness, dimensions: current.readiness.dimensions.map(item => item.id === dimension.id ? { ...item, criterion: event.target.value } : item) } }))}/></label><label>Accountable owner<input value={dimension.owner} onChange={event => setData(current => ({ ...current, readiness: { ...current.readiness, dimensions: current.readiness.dimensions.map(item => item.id === dimension.id ? { ...item, owner: event.target.value } : item) } }))}/></label><label>Evidence<textarea value={dimension.evidence} onChange={event => setData(current => ({ ...current, readiness: { ...current.readiness, dimensions: current.readiness.dimensions.map(item => item.id === dimension.id ? { ...item, evidence: event.target.value } : item) } }))}/></label><label>Outstanding action<textarea value={dimension.outstandingAction} onChange={event => setData(current => ({ ...current, readiness: { ...current.readiness, dimensions: current.readiness.dimensions.map(item => item.id === dimension.id ? { ...item, outstandingAction: event.target.value } : item) } }))}/></label></article>)}</div><div className="readiness-decision"><h3>Readiness decision</h3><label>Decision<select value={data.readiness.decision} onChange={event => { const decision = event.target.value as typeof data.readiness.decision; if (decision !== 'Not assessed' && (!data.readiness.rationale.trim() || !data.readiness.decisionDate)) { alert('Enter a rationale and decision date before recording a readiness decision.'); return } setData(current => ({ ...current, readiness: { ...current.readiness, decision } })) }}><option>Not assessed</option><option>Proceed</option><option>Proceed with conditions</option><option>Defer</option></select></label><label>Required rationale<textarea value={data.readiness.rationale} onChange={event => setData(current => ({ ...current, readiness: { ...current.readiness, rationale: event.target.value } }))}/></label><label>Required date<input type="date" value={data.readiness.decisionDate} onChange={event => setData(current => ({ ...current, readiness: { ...current.readiness, decisionDate: event.target.value } }))}/></label><p>Go-live is not automatically approved and does not require all interview guides to be completed in advance.</p></div>
+  </Section> : <Section title="Requisition Coverage Outcome" eyebrow="Separate business outcome · January 31 target: 80%">
+    <div className="coverage-panel"><label>Agreed coverage definition<textarea value={data.coverage.definition} onChange={event => setData(current => ({ ...current, coverage: { ...current.coverage, definition: event.target.value } }))}/></label><div className="form-grid"><label>Eligible in-scope requisitions<input type="number" min="1" value={data.coverage.eligibleRequisitions ?? ''} onChange={event => setData(current => ({ ...current, coverage: { ...current.coverage, eligibleRequisitions: event.target.value === '' ? null : Number(event.target.value), verificationStatus: 'Not verified' } }))}/></label><label>Covered requisitions<input type="number" min="0" value={data.coverage.coveredRequisitions ?? ''} onChange={event => setData(current => ({ ...current, coverage: { ...current.coverage, coveredRequisitions: event.target.value === '' ? null : Number(event.target.value), verificationStatus: 'Not verified' } }))}/></label><label>Reporting date<input type="date" value={data.coverage.reportingDate} onChange={event => setData(current => ({ ...current, coverage: { ...current.coverage, reportingDate: event.target.value, verificationStatus: 'Not verified' } }))}/></label><label>Data source<input value={data.coverage.dataSource} onChange={event => setData(current => ({ ...current, coverage: { ...current.coverage, dataSource: event.target.value, verificationStatus: 'Not verified' } }))}/></label></div><div className={`coverage-result ${coverage.error ? 'invalid' : ''}`}><span>Actual coverage</span><strong>{coverage.value == null ? 'Unknown' : `${coverage.value}%`}</strong><small>{coverage.error || `Target ${data.coverage.targetPercentage}% · ${data.coverage.verificationStatus}`}</small></div><label>Verification status<select value={data.coverage.verificationStatus} onChange={event => setData(current => ({ ...current, coverage: { ...current.coverage, verificationStatus: event.target.value as typeof data.coverage.verificationStatus } }))}><option>Not verified</option><option disabled={coverage.value == null || Boolean(coverage.error)}>Verified</option></select></label><label>Notes<textarea value={data.coverage.notes} onChange={event => setData(current => ({ ...current, coverage: { ...current.coverage, notes: event.target.value } }))}/></label><p>M05 completes only when valid, verified coverage meets the target. PM task completion does not determine this outcome.</p></div>
+  </Section>
+  return <div className="page-stack"><div className="page-intro"><div><span className="eyebrow">Strategic governance workspace</span><h1>Decisions & Dependencies</h1><p>Manage alignment, dependency intelligence, follow-ups, readiness and business outcomes without transferring TA ownership.</p></div></div><div className="governance-tabs">{tabs.map(([value, label]) => <button className={activeTab === value ? 'active' : ''} key={value} onClick={() => setActiveTab(value)}>{label}</button>)}</div>{content}</div>
 }
 
 function RisksView({ data, setData }: { data: AppData; setData: React.Dispatch<React.SetStateAction<AppData>> }) {
   const update = (id: string, patch: Partial<Risk>) => setData(d => ({ ...d, risks: d.risks.map(r => r.id === id ? { ...r, ...patch } : r) }))
-  return <div className="page-stack"><div className="page-intro"><div><span className="eyebrow">Planning risk register</span><h1>Risks & Mitigations</h1><p>These are planning risks, not confirmed incidents.</p></div></div><div className="risk-grid">{data.risks.filter(r => !r.archived).map(r => <article className={`risk-card severity-${r.severity.toLowerCase()}`} key={r.id}><div className="card-top"><span className="id-badge risk">{r.id}</span><StatusPill value={r.severity}/></div><h3>{r.description}</h3><span className="workstream-name">{data.workstreams.find(w => w.id === r.workstreamId)?.name}</span><div className="risk-factors"><span>Probability <b>{r.probability}</b></span><span>Impact <b>{r.impact}</b></span></div><label>Mitigation<textarea value={r.mitigation} onChange={e => update(r.id, { mitigation: e.target.value })}/></label><div className="risk-bottom"><label>Status<select value={r.status} onChange={e => update(r.id, { status: e.target.value as Risk['status'] })}><option>Not verified</option><option>Planning risk</option><option>Monitoring</option><option>Resolved</option></select></label><span><small>Owner</small>{r.owner}</span><span><small>Target</small>{formatDate(r.targetDate)}</span></div><button className="text-danger" onClick={() => { if (confirm(`Archive ${r.id}?`)) update(r.id, { archived: true }) }}>Archive risk</button></article>)}</div></div>
+  return <div className="page-stack"><div className="page-intro"><div><span className="eyebrow">Planning risk and issue intelligence</span><h1>Risks & Mitigations</h1><p>Planning risks remain distinct from active issues. Proposed relationships can be accepted, modified or removed.</p></div></div><div className="risk-grid governance-risks">{data.risks.filter(risk => !risk.archived).map(risk => <article className={`risk-card severity-${risk.severity.toLowerCase()}`} key={risk.id}><div className="card-top"><span className="id-badge risk">{risk.id}</span><div><StatusPill value={risk.severity}/><StatusPill value={risk.status}/></div></div><h3>{risk.description}</h3><span className="workstream-name">{data.workstreams.find(workstream => workstream.id === risk.workstreamId)?.name}</span><div className="risk-factors"><span>Probability <b>{risk.probability}</b></span><span>Impact <b>{risk.impact}</b></span></div><div className="form-grid"><label>Risk / issue status<select value={risk.status} onChange={event => update(risk.id, { status: event.target.value as Risk['status'] })}><option>Not verified</option><option>Planning risk</option><option>Active issue</option><option>Monitoring</option><option>Resolved</option></select></label><label>Mitigation status<select value={risk.mitigationStatus} onChange={event => update(risk.id, { mitigationStatus: event.target.value as Risk['mitigationStatus'] })}><option>Not verified</option><option>Not started</option><option>In progress</option><option>Complete</option></select></label><label>Linkage status<select value={risk.linkageStatus} onChange={event => update(risk.id, { linkageStatus: event.target.value as Risk['linkageStatus'] })}><option>Proposed planning links</option><option>Accepted</option></select></label></div><label>Linked task IDs<input value={risk.linkedTaskIds.join(', ')} onChange={event => update(risk.id, { linkedTaskIds: event.target.value.split(',').map(value => value.trim()).filter(Boolean) })}/></label><label>Linked milestone IDs<input value={risk.linkedMilestoneIds.join(', ')} onChange={event => update(risk.id, { linkedMilestoneIds: event.target.value.split(',').map(value => value.trim()).filter(Boolean) })}/></label><label>Mitigation strategy<textarea value={risk.mitigation} onChange={event => update(risk.id, { mitigation: event.target.value })}/></label><label>Mitigation actions<textarea value={risk.mitigationActions} onChange={event => update(risk.id, { mitigationActions: event.target.value })}/></label><div className="form-grid"><label>Follow-up date<input type="date" value={risk.followUpDate} onChange={event => update(risk.id, { followUpDate: event.target.value })}/></label><label>Escalation requirement<input value={risk.escalationRequired} onChange={event => update(risk.id, { escalationRequired: event.target.value })}/></label></div><div className="risk-bottom"><span><small>Owner</small>{risk.owner}</span><span><small>Target</small>{formatDate(risk.targetDate)}</span></div><button className="text-danger" onClick={() => { if (confirm(`Archive ${risk.id}?`)) update(risk.id, { archived: true }) }}>Archive risk</button></article>)}</div></div>
 }
 
 function WorkstreamsView({ data, openTask }: { data: AppData; openTask: (t: Task) => void }) {
@@ -366,6 +481,7 @@ function TaskDrawer({ task, workstreams, onSave, onClose, onArchive }: { task: T
     <label>Next action<textarea value={draft.nextAction} onChange={event => patch({ nextAction: event.target.value })} placeholder="Optional next action"/></label>
     <div className="form-grid"><label>Follow-up date<input type="date" value={draft.followUpDate} onChange={event => patch({ followUpDate: event.target.value })}/></label><label>Waiting on<input value={draft.waitingOn} onChange={event => patch({ waitingOn: event.target.value })} placeholder="Optional person, team or decision"/></label></div>
     <label>Evidence or reference link<input type="url" value={draft.evidenceLink} onChange={event => patch({ evidenceLink: event.target.value })} placeholder="https://"/></label>
+    <div className="form-grid"><label>Accepted owner<input value={draft.acceptedOwner} onChange={event => patch({ acceptedOwner: event.target.value })} placeholder="Only after ownership is accepted"/></label><label>Confirmed commitment date<input type="date" value={draft.confirmedCommitmentDate} onChange={event => patch({ confirmedCommitmentDate: event.target.value })}/></label></div>
     <div className="task-audit"><span><small>Last updated</small><b>{formatDate(draft.lastUpdated)}</b></span><span><small>Completion date</small><b>{draft.completionDate ? formatDate(draft.completionDate) : 'Not completed'}</b></span></div>
   </div><footer><button className="text-danger drawer-archive" onClick={() => { if (confirm(`Archive ${draft.id}: ${draft.title}?`)) onArchive(draft) }}>Archive</button><button className="secondary" onClick={() => setDraft(current => current.status === 'Done' ? toggleTaskCompletion(current) : withTaskStatus(current, 'Done'))}>{draft.status === 'Done' ? 'Undo completion' : 'Mark complete'}</button><button className="secondary" onClick={requestClose}>Cancel</button><button className="primary" disabled={!draft.title.trim()} onClick={() => onSave({ ...draft, lastUpdated: todayIso(), completionDate: draft.status === 'Done' ? (draft.completionDate ?? todayIso()) : null })}>Save changes</button></footer></aside></div>
 }
@@ -376,6 +492,7 @@ export default function App() {
   const [view, setView] = useState<ViewId>('command')
   const [editing, setEditing] = useState<Task | null>(null)
   const [taskQuickView, setTaskQuickView] = useState('all')
+  const [governanceTab, setGovernanceTab] = useState('decisions')
   const [notice, setNotice] = useState(loaded.message ?? '')
   const importRef = useRef<HTMLInputElement>(null)
   useEffect(() => {
@@ -387,9 +504,18 @@ export default function App() {
     id: `T${String(Math.max(0, ...data.tasks.map(t => Number(t.id.replace(/\D/g, '')) || 0)) + 1).padStart(2, '0')}`,
     title: '', description: '', workstreamId: data.workstreams[0].id, priority: 'P1', pmRole: 'Facilitate',
     owner: '', partners: '', startDate: '', dueDate: '', dateConfidence: 'To be confirmed',
-    status: 'Not verified', definitionOfDone: '', dependencyIds: [], notes: '', nextAction: '', followUpDate: '', waitingOn: '', evidenceLink: '', lastUpdated: todayIso(), completionDate: null, archived: false,
+    status: 'Not verified', definitionOfDone: '', dependencyIds: [], notes: '', nextAction: '', followUpDate: '', waitingOn: '', evidenceLink: '', acceptedOwner: '', confirmedCommitmentDate: '', lastUpdated: todayIso(), completionDate: null, archived: false,
   })
   const saveTask = (task: Task) => {
+    const missingDependencies = task.dependencyIds.filter(id => !data.tasks.some(item => item.id === id))
+    if (missingDependencies.length) {
+      setNotice(`Cannot save ${task.id}. Unknown dependency IDs: ${missingDependencies.join(', ')}.`)
+      return
+    }
+    if (wouldCreateDependencyCycle(task.id, task.dependencyIds, data.tasks)) {
+      setNotice(`Cannot save ${task.id}. Self-links and circular dependencies are not allowed.`)
+      return
+    }
     setData(d => {
       const existing = d.tasks.find(item => item.id === task.id)
       const normalized = normalizePhase3Task(task)
@@ -410,10 +536,13 @@ export default function App() {
         setData(migratePhase1(parsed))
         setNotice('Phase 1 backup imported and upgraded. Recognized starter records were replaced; user-created tasks were preserved.')
       } else if (parsed.version === 2) {
-        setData(migratePhase3(parsed))
+        setData(migratePhase4(migratePhase3(parsed)))
         setNotice('Phase 2 backup imported and upgraded with blank daily orchestration fields.')
       } else if (parsed.version === 3) {
-        setData(migratePhase3(parsed))
+        setData(migratePhase4(parsed))
+        setNotice('Phase 3 backup imported and upgraded with strategic governance fields.')
+      } else if (parsed.version === 4) {
+        setData(migratePhase4(parsed))
         setNotice('Backup imported successfully.')
       } else throw new Error()
     } catch { setNotice('Import failed. Choose a valid PM Command Center JSON backup.') }
@@ -429,7 +558,7 @@ export default function App() {
     : view === 'timeline' ? <Timeline data={data} setData={setData} openTask={setEditing}/>
     : view === 'weekly' ? <Weekly data={data} setData={setData} openTask={setEditing}/>
     : view === 'tasks' ? <TaskRegister data={data} setData={setData} openTask={setEditing} addTask={openAdd} quickView={taskQuickView} setQuickView={setTaskQuickView}/>
-    : view === 'decisions' ? <DecisionsView data={data} setData={setData}/>
+    : view === 'decisions' ? <DecisionsView data={data} setData={setData} openTask={setEditing} activeTab={governanceTab} setActiveTab={setGovernanceTab}/>
     : view === 'risks' ? <RisksView data={data} setData={setData}/>
     : <WorkstreamsView data={data} openTask={setEditing}/>
   return <div className="app-shell">

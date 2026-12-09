@@ -21,6 +21,35 @@ export function toggleTaskCompletion(task: Task, now = todayIso()): Task {
     : withTaskStatus(task, 'Done', now)
 }
 
+export function downstreamTasks(taskId: string, tasks: Task[]) {
+  return tasks.filter(task => task.dependencyIds.includes(taskId))
+}
+
+export function wouldCreateDependencyCycle(taskId: string, dependencyIds: string[], tasks: Task[]) {
+  if (dependencyIds.includes(taskId)) return true
+  const graph = new Map(tasks.map(task => [task.id, task.id === taskId ? dependencyIds : task.dependencyIds]))
+  const visits = new Set<string>()
+  const reachesTask = (id: string): boolean => {
+    if (id === taskId) return true
+    if (visits.has(id)) return false
+    visits.add(id)
+    return (graph.get(id) ?? []).some(reachesTask)
+  }
+  return dependencyIds.some(id => {
+    visits.clear()
+    return reachesTask(id)
+  })
+}
+
+export function coveragePercentage(data: AppData) {
+  const { eligibleRequisitions: denominator, coveredRequisitions: numerator } = data.coverage
+  if (denominator == null || numerator == null) return { value: null, error: '' }
+  if (denominator <= 0) return { value: null, error: 'Eligible requisitions must be greater than zero.' }
+  if (numerator < 0) return { value: null, error: 'Covered requisitions cannot be negative.' }
+  if (numerator > denominator) return { value: null, error: 'Covered requisitions cannot exceed eligible requisitions.' }
+  return { value: Math.round((numerator / denominator) * 1000) / 10, error: '' }
+}
+
 export function metrics(data: AppData, now = todayIso()) {
   const active = data.tasks.filter(t => !t.archived && t.status !== 'Deferred')
   const done = active.filter(t => t.status === 'Done')
@@ -39,19 +68,45 @@ export function metrics(data: AppData, now = todayIso()) {
   }
 }
 
-export function milestoneHealth(milestone: Milestone, data: AppData, now = todayIso()): Health {
+export function milestoneHealthDetails(milestone: Milestone, data: AppData, now = todayIso()): { health: Health; reason: string; source: 'Manual' | 'System-derived' } {
+  if (milestone.manualHealth && milestone.manualHealthExplanation?.trim()) {
+    return { health: milestone.manualHealth, reason: milestone.manualHealthExplanation, source: 'Manual' }
+  }
   const linked = milestone.linkedTaskIds.map(id => data.tasks.find(t => t.id === id)).filter(Boolean) as Task[]
   if (milestone.businessOutcome) {
-    if (milestone.actualValue != null) return milestone.actualValue >= 80 ? 'Complete' : 'At risk'
-    if (linked.some(t => t.status === 'Blocked')) return 'Blocked'
-    return 'Not verified'
+    const coverage = coveragePercentage(data)
+    if (linked.some(t => t.status === 'Blocked')) return { health: 'Blocked', reason: 'A linked coverage task is explicitly blocked.', source: 'System-derived' }
+    if (data.coverage.verificationStatus !== 'Verified' || coverage.value == null) return { health: 'Not verified', reason: coverage.error || 'Verified numerator and denominator data have not been entered.', source: 'System-derived' }
+    return coverage.value >= data.coverage.targetPercentage
+      ? { health: 'Complete', reason: `Verified coverage is ${coverage.value}%, meeting the ${data.coverage.targetPercentage}% target.`, source: 'System-derived' }
+      : { health: 'At risk', reason: `Verified coverage is ${coverage.value}%, below the ${data.coverage.targetPercentage}% target.`, source: 'System-derived' }
   }
-  if (!linked.length || linked.some(t => t.status === 'Not verified')) return 'Not verified'
-  if (linked.some(t => t.status === 'Blocked')) return 'Blocked'
-  if (linked.every(t => t.status === 'Done')) return 'Complete'
-  const highRisk = data.risks.some(r => !r.archived && r.status !== 'Resolved' && r.severity === 'High' && (r.linkedIds.includes(milestone.id) || milestone.workstreamIds.includes(r.workstreamId)))
-  if (highRisk || milestone.date < now || linked.some(t => isOverdue(t, now))) return 'At risk'
-  return 'On track'
+  const outstandingPrerequisites = linked.flatMap(task => task.dependencyIds.filter(id => data.tasks.find(item => item.id === id)?.status !== 'Done'))
+  const blocked = linked.find(task => task.status === 'Blocked') ?? linked.flatMap(task => task.dependencyIds.map(id => data.tasks.find(item => item.id === id))).find(task => task?.status === 'Blocked')
+  if (blocked) return { health: 'Blocked', reason: `${blocked.id} is explicitly blocked.`, source: 'System-derived' }
+  if (milestone.id === 'M03') {
+    const blockedDimension = data.readiness.dimensions.find(dimension => dimension.status === 'Blocked')
+    if (blockedDimension) return { health: 'Blocked', reason: `${blockedDimension.name} is assessed as blocked.`, source: 'System-derived' }
+    if (data.readiness.decision === 'Defer') return { health: 'Blocked', reason: 'The recorded readiness decision is Defer.', source: 'System-derived' }
+    if (data.readiness.decision === 'Not assessed') return { health: 'Not verified', reason: 'The readiness assessment has not been decided.', source: 'System-derived' }
+    if (data.readiness.decision === 'Proceed with conditions') return { health: 'At risk', reason: `Readiness is Proceed with conditions: ${data.readiness.rationale || 'conditions require documentation'}.`, source: 'System-derived' }
+  }
+  if (milestone.id === 'M04' && milestoneHealthDetails(data.milestones.find(item => item.id === 'M03')!, data, now).health !== 'Complete') {
+    return { health: 'Not verified', reason: 'Go-live remains dependent on a completed readiness assessment at M03.', source: 'System-derived' }
+  }
+  if (!linked.length || linked.some(task => task.status === 'Not verified')) return { health: 'Not verified', reason: 'One or more linked task statuses have not been verified.', source: 'System-derived' }
+  if (linked.every(task => task.status === 'Done')) return { health: 'Complete', reason: 'All linked milestone tasks are complete.', source: 'System-derived' }
+  const linkedRisk = data.risks.find(risk => !risk.archived && risk.status !== 'Resolved' && risk.linkedMilestoneIds?.includes(milestone.id))
+  const overdueDependency = outstandingPrerequisites.map(id => data.tasks.find(task => task.id === id)).find(task => task && isOverdue(task, now))
+  if (overdueDependency) return { health: 'At risk', reason: `Outstanding prerequisite ${overdueDependency.id} is overdue.`, source: 'System-derived' }
+  if (linkedRisk) return { health: 'At risk', reason: `${linkedRisk.id} is an unresolved linked ${linkedRisk.status.toLowerCase()}.`, source: 'System-derived' }
+  if (milestone.date < now) return { health: 'At risk', reason: 'The target date has passed and linked work is not complete.', source: 'System-derived' }
+  if (outstandingPrerequisites.length) return { health: 'At risk', reason: `Outstanding prerequisites: ${[...new Set(outstandingPrerequisites)].join(', ')}.`, source: 'System-derived' }
+  return { health: 'On track', reason: 'Linked work is reviewed with no overdue prerequisites, blockers or linked unresolved risks.', source: 'System-derived' }
+}
+
+export function milestoneHealth(milestone: Milestone, data: AppData, now = todayIso()): Health {
+  return milestoneHealthDetails(milestone, data, now).health
 }
 
 export function escapeCsv(value: unknown) {
@@ -60,6 +115,6 @@ export function escapeCsv(value: unknown) {
 }
 
 export function tasksToCsv(tasks: Task[]) {
-  const keys: (keyof Task)[] = ['id', 'title', 'description', 'workstreamId', 'priority', 'pmRole', 'owner', 'partners', 'startDate', 'dueDate', 'dateConfidence', 'status', 'definitionOfDone', 'dependencyIds', 'notes', 'nextAction', 'followUpDate', 'waitingOn', 'evidenceLink', 'lastUpdated', 'completionDate']
+  const keys: (keyof Task)[] = ['id', 'title', 'description', 'workstreamId', 'priority', 'pmRole', 'owner', 'partners', 'startDate', 'dueDate', 'dateConfidence', 'status', 'definitionOfDone', 'dependencyIds', 'notes', 'nextAction', 'followUpDate', 'waitingOn', 'evidenceLink', 'acceptedOwner', 'confirmedCommitmentDate', 'lastUpdated', 'completionDate']
   return [keys.join(','), ...tasks.map(t => keys.map(k => escapeCsv(Array.isArray(t[k]) ? (t[k] as string[]).join('; ') : t[k])).join(','))].join('\n')
 }
