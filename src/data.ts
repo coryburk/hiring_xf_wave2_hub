@@ -185,7 +185,7 @@ export const coverage = {
 }
 
 export const initialData: AppData = {
-  version: 4,
+  version: 5,
   tasks,
   milestones,
   workstreams,
@@ -194,4 +194,5 @@ export const initialData: AppData = {
   readiness,
   coverage,
   preferences: { selectedWeek: currentWeekIndex(), workstreamFilter: 'all' },
+  history: [],
 }

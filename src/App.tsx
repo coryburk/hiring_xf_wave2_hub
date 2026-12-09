@@ -1,9 +1,10 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { currentWeekIndex, initialData, weeks } from './data'
 import { coveragePercentage, downstreamTasks, formatDate, hasOutstandingDependency, isOverdue, isWaitingOnOthers, metrics, milestoneHealth, milestoneHealthDetails, tasksToCsv, todayIso, toggleTaskCompletion, withTaskStatus, wouldCreateDependencyCycle } from './logic'
+import { appendHistory, meaningfulChanges, validateBackup, validateData, type BackupValidation, type IntegrityIssue } from './integrity'
+import { STORAGE_KEY, backupFilename, buildBackup, createRecoverySnapshot, deleteRecoverySnapshot, readSnapshots, readStorageMetadata, recordCounts, saveAppData, writeStorageMetadata, type RecoverySnapshot, type StorageMetadata } from './persistence'
 import type { AppData, Decision, Risk, Task, TaskStatus, ViewId } from './types'
 
-const STORAGE_KEY = 'hiring-transformation-pm-command-center-v1'
 const PHASE_1_STARTER_IDS = new Set(['T-001', 'T-002', 'T-003', 'T-004', 'T-005', 'T-006', 'T-007', 'T-008', 'T-009'])
 const views: { id: ViewId; label: string }[] = [
   { id: 'command', label: 'Command Center' },
@@ -69,13 +70,14 @@ function migratePhase4(raw: Record<string, unknown>): AppData {
   return {
     ...seed,
     ...(raw as Partial<AppData>),
-    version: 4,
+    version: 5,
     tasks,
     milestones,
     decisions,
     risks,
     readiness: (raw.readiness as AppData['readiness'] | undefined) ?? seed.readiness,
     coverage: (raw.coverage as AppData['coverage'] | undefined) ?? seed.coverage,
+    history: Array.isArray(raw.history) ? raw.history as AppData['history'] : [],
   }
 }
 
@@ -127,10 +129,15 @@ function loadData(): { data: AppData; persistent: boolean; message?: string } {
       if (!localStorage.getItem(backupKey)) localStorage.setItem(backupKey, saved)
       return { data: migratePhase4(parsed), persistent: true, message: 'A Phase 3 backup was created locally. Strategic governance fields were added without replacing production records.' }
     }
-    if (parsed.version !== 4) throw new Error('Unsupported backup')
+    if (parsed.version === 4) {
+      try { createRecoverySnapshot('Before schema version 5 migration', parsed as unknown as AppData) }
+      catch { return { data: migratePhase4(parsed), persistent: true, message: 'Schema upgraded, but browser storage could not create the migration recovery snapshot. Export a JSON backup now.' } }
+      return { data: migratePhase4(parsed), persistent: true, message: 'A local recovery snapshot was created before upgrading to schema version 5.' }
+    }
+    if (parsed.version !== 5) throw new Error('Unsupported backup')
     return { data: migratePhase4(parsed), persistent: true }
-  } catch {
-    return { data: cloneInitial(), persistent: false, message: 'Browser storage is unavailable. Changes are session-only.' }
+  } catch (error) {
+    return { data: cloneInitial(), persistent: false, message: error instanceof Error ? `Stored data could not be loaded: ${error.message}. Changes are session-only until resolved.` : 'Browser storage is unavailable. Changes are session-only.' }
   }
 }
 
@@ -444,9 +451,9 @@ function DecisionsView({ data, setData, openTask, activeTab, setActiveTab }: { d
   return <div className="page-stack"><div className="page-intro"><div><span className="eyebrow">Strategic governance workspace</span><h1>Decisions & Dependencies</h1><p>Manage alignment, dependency intelligence, follow-ups, readiness and business outcomes without transferring TA ownership.</p></div></div><div className="governance-tabs">{tabs.map(([value, label]) => <button className={activeTab === value ? 'active' : ''} key={value} onClick={() => setActiveTab(value)}>{label}</button>)}</div>{content}</div>
 }
 
-function RisksView({ data, setData }: { data: AppData; setData: React.Dispatch<React.SetStateAction<AppData>> }) {
+function RisksView({ data, setData, archiveRisk }: { data: AppData; setData: React.Dispatch<React.SetStateAction<AppData>>; archiveRisk: (risk: Risk) => void }) {
   const update = (id: string, patch: Partial<Risk>) => setData(d => ({ ...d, risks: d.risks.map(r => r.id === id ? { ...r, ...patch } : r) }))
-  return <div className="page-stack"><div className="page-intro"><div><span className="eyebrow">Planning risk and issue intelligence</span><h1>Risks & Mitigations</h1><p>Planning risks remain distinct from active issues. Proposed relationships can be accepted, modified or removed.</p></div></div><div className="risk-grid governance-risks">{data.risks.filter(risk => !risk.archived).map(risk => <article className={`risk-card severity-${risk.severity.toLowerCase()}`} key={risk.id}><div className="card-top"><span className="id-badge risk">{risk.id}</span><div><StatusPill value={risk.severity}/><StatusPill value={risk.status}/></div></div><h3>{risk.description}</h3><span className="workstream-name">{data.workstreams.find(workstream => workstream.id === risk.workstreamId)?.name}</span><div className="risk-factors"><span>Probability <b>{risk.probability}</b></span><span>Impact <b>{risk.impact}</b></span></div><div className="form-grid"><label>Risk / issue status<select value={risk.status} onChange={event => update(risk.id, { status: event.target.value as Risk['status'] })}><option>Not verified</option><option>Planning risk</option><option>Active issue</option><option>Monitoring</option><option>Resolved</option></select></label><label>Mitigation status<select value={risk.mitigationStatus} onChange={event => update(risk.id, { mitigationStatus: event.target.value as Risk['mitigationStatus'] })}><option>Not verified</option><option>Not started</option><option>In progress</option><option>Complete</option></select></label><label>Linkage status<select value={risk.linkageStatus} onChange={event => update(risk.id, { linkageStatus: event.target.value as Risk['linkageStatus'] })}><option>Proposed planning links</option><option>Accepted</option></select></label></div><label>Linked task IDs<input value={risk.linkedTaskIds.join(', ')} onChange={event => update(risk.id, { linkedTaskIds: event.target.value.split(',').map(value => value.trim()).filter(Boolean) })}/></label><label>Linked milestone IDs<input value={risk.linkedMilestoneIds.join(', ')} onChange={event => update(risk.id, { linkedMilestoneIds: event.target.value.split(',').map(value => value.trim()).filter(Boolean) })}/></label><label>Mitigation strategy<textarea value={risk.mitigation} onChange={event => update(risk.id, { mitigation: event.target.value })}/></label><label>Mitigation actions<textarea value={risk.mitigationActions} onChange={event => update(risk.id, { mitigationActions: event.target.value })}/></label><div className="form-grid"><label>Follow-up date<input type="date" value={risk.followUpDate} onChange={event => update(risk.id, { followUpDate: event.target.value })}/></label><label>Escalation requirement<input value={risk.escalationRequired} onChange={event => update(risk.id, { escalationRequired: event.target.value })}/></label></div><div className="risk-bottom"><span><small>Owner</small>{risk.owner}</span><span><small>Target</small>{formatDate(risk.targetDate)}</span></div><button className="text-danger" onClick={() => { if (confirm(`Archive ${risk.id}?`)) update(risk.id, { archived: true }) }}>Archive risk</button></article>)}</div></div>
+  return <div className="page-stack"><div className="page-intro"><div><span className="eyebrow">Planning risk and issue intelligence</span><h1>Risks & Mitigations</h1><p>Planning risks remain distinct from active issues. Proposed relationships can be accepted, modified or removed.</p></div></div><div className="risk-grid governance-risks">{data.risks.filter(risk => !risk.archived).map(risk => <article className={`risk-card severity-${risk.severity.toLowerCase()}`} key={risk.id}><div className="card-top"><span className="id-badge risk">{risk.id}</span><div><StatusPill value={risk.severity}/><StatusPill value={risk.status}/></div></div><h3>{risk.description}</h3><span className="workstream-name">{data.workstreams.find(workstream => workstream.id === risk.workstreamId)?.name}</span><div className="risk-factors"><span>Probability <b>{risk.probability}</b></span><span>Impact <b>{risk.impact}</b></span></div><div className="form-grid"><label>Risk / issue status<select value={risk.status} onChange={event => update(risk.id, { status: event.target.value as Risk['status'] })}><option>Not verified</option><option>Planning risk</option><option>Active issue</option><option>Monitoring</option><option>Resolved</option></select></label><label>Mitigation status<select value={risk.mitigationStatus} onChange={event => update(risk.id, { mitigationStatus: event.target.value as Risk['mitigationStatus'] })}><option>Not verified</option><option>Not started</option><option>In progress</option><option>Complete</option></select></label><label>Linkage status<select value={risk.linkageStatus} onChange={event => update(risk.id, { linkageStatus: event.target.value as Risk['linkageStatus'] })}><option>Proposed planning links</option><option>Accepted</option></select></label></div><label>Linked task IDs<input value={risk.linkedTaskIds.join(', ')} onChange={event => update(risk.id, { linkedTaskIds: event.target.value.split(',').map(value => value.trim()).filter(Boolean) })}/></label><label>Linked milestone IDs<input value={risk.linkedMilestoneIds.join(', ')} onChange={event => update(risk.id, { linkedMilestoneIds: event.target.value.split(',').map(value => value.trim()).filter(Boolean) })}/></label><label>Mitigation strategy<textarea value={risk.mitigation} onChange={event => update(risk.id, { mitigation: event.target.value })}/></label><label>Mitigation actions<textarea value={risk.mitigationActions} onChange={event => update(risk.id, { mitigationActions: event.target.value })}/></label><div className="form-grid"><label>Follow-up date<input type="date" value={risk.followUpDate} onChange={event => update(risk.id, { followUpDate: event.target.value })}/></label><label>Escalation requirement<input value={risk.escalationRequired} onChange={event => update(risk.id, { escalationRequired: event.target.value })}/></label></div><div className="risk-bottom"><span><small>Owner</small>{risk.owner}</span><span><small>Target</small>{formatDate(risk.targetDate)}</span></div><button className="text-danger" onClick={() => { if (confirm(`Archive ${risk.id}?`)) archiveRisk(risk) }}>Archive risk</button></article>)}</div></div>
 }
 
 function WorkstreamsView({ data, openTask }: { data: AppData; openTask: (t: Task) => void }) {
@@ -486,6 +493,98 @@ function TaskDrawer({ task, workstreams, onSave, onClose, onArchive }: { task: T
   </div><footer><button className="text-danger drawer-archive" onClick={() => { if (confirm(`Archive ${draft.id}: ${draft.title}?`)) onArchive(draft) }}>Archive</button><button className="secondary" onClick={() => setDraft(current => current.status === 'Done' ? toggleTaskCompletion(current) : withTaskStatus(current, 'Done'))}>{draft.status === 'Done' ? 'Undo completion' : 'Mark complete'}</button><button className="secondary" onClick={requestClose}>Cancel</button><button className="primary" disabled={!draft.title.trim()} onClick={() => onSave({ ...draft, lastUpdated: todayIso(), completionDate: draft.status === 'Done' ? (draft.completionDate ?? todayIso()) : null })}>Save changes</button></footer></aside></div>
 }
 
+function quickViewTasks(data: AppData, quickView: string) {
+  const selectedWeek = weeks[data.preferences.selectedWeek]
+  return data.tasks.filter(task => !task.archived && (
+    quickView === 'all' ||
+    (quickView === 'own' && task.pmRole === 'Own') ||
+    (quickView === 'critical' && task.priority === 'P0' && task.status !== 'Done') ||
+    (quickView === 'week' && task.dueDate >= selectedWeek.start && task.dueDate <= selectedWeek.end) ||
+    (quickView === 'waiting' && isWaitingOnOthers(task, data.tasks)) ||
+    (quickView === 'unverified' && task.status === 'Not verified') ||
+    (quickView === 'completed' && task.status === 'Done') ||
+    (quickView === 'overdueBlocked' && (isOverdue(task) || task.status === 'Blocked'))
+  ))
+}
+
+function DataManagement({ data, setData, metadata, setMetadata, snapshots, setSnapshots, quickView, setNotice, onClose }: { data: AppData; setData: React.Dispatch<React.SetStateAction<AppData>>; metadata: StorageMetadata; setMetadata: (value: StorageMetadata) => void; snapshots: RecoverySnapshot[]; setSnapshots: (value: RecoverySnapshot[]) => void; quickView: string; setNotice: (value: string) => void; onClose: () => void }) {
+  const fileRef = useRef<HTMLInputElement>(null)
+  const [integrity, setIntegrity] = useState<IntegrityIssue[]>([])
+  const [preview, setPreview] = useState<(BackupValidation & { upgraded: AppData | null; fileName: string }) | null>(null)
+  const counts = recordCounts(data)
+  const formatTimestamp = (value: string) => value ? new Date(value).toLocaleString() : 'Not recorded'
+  const exportBackup = () => {
+    try {
+      const now = new Date()
+      const envelope = buildBackup(data, now.toISOString())
+      download(backupFilename(now), JSON.stringify(envelope, null, 2), 'application/json')
+      const next = { ...metadata, lastBackupExport: now.toISOString() }
+      writeStorageMetadata(next)
+      setMetadata(next)
+      setNotice('Full JSON backup export started successfully.')
+    } catch (error) {
+      setNotice(`Backup export failed: ${error instanceof Error ? error.message : 'Unknown serialization error'}.`)
+    }
+  }
+  const upgrade = (validation: BackupValidation) => {
+    if (!validation.data || validation.issues.some(issue => issue.level === 'Error')) return null
+    if (validation.schemaVersion === 1) return migratePhase1(validation.data)
+    if (validation.schemaVersion === 2) return migratePhase4(migratePhase3(validation.data))
+    return migratePhase4(validation.data)
+  }
+  const selectFile = async (file?: File) => {
+    if (!file) return
+    try {
+      const parsed = JSON.parse(await file.text()) as unknown
+      const validation = validateBackup(parsed)
+      const upgraded = upgrade(validation)
+      const postMigration = upgraded ? validateData(upgraded).filter(issue => issue.level !== 'Passed') : []
+      setPreview({ ...validation, upgraded, fileName: file.name, issues: [...validation.issues, ...postMigration] })
+    } catch (error) {
+      setPreview({ data: null, exportedAt: '', schemaVersion: null, legacy: false, upgraded: null, fileName: file.name, issues: [{ level: 'Error', code: 'json-parse', description: `JSON parsing failed: ${error instanceof Error ? error.message : 'Invalid file'}.` }] })
+    }
+    if (fileRef.current) fileRef.current.value = ''
+  }
+  const restoreImport = () => {
+    if (!preview?.upgraded || preview.issues.some(issue => issue.level === 'Error')) return
+    if (!confirm('Restore this backup? Current application records will be replaced after a local recovery snapshot is created.')) return
+    try {
+      const nextSnapshots = createRecoverySnapshot('Before JSON import', data)
+      setSnapshots(nextSnapshots)
+      setData(preview.upgraded)
+      setPreview(null)
+      setIntegrity(validateData(preview.upgraded))
+      setNotice(`Backup restored successfully from ${preview.fileName}. All derived views were refreshed.`)
+    } catch (error) {
+      setNotice(`Import was not applied: ${error instanceof Error ? error.message : 'Recovery snapshot could not be created'}. Existing data is unchanged.`)
+    }
+  }
+  const restoreSnapshot = (snapshot: RecoverySnapshot) => {
+    if (!confirm(`Restore snapshot from ${formatTimestamp(snapshot.createdAt)}? Current data will first be saved as a recovery snapshot.`)) return
+    try {
+      const nextSnapshots = createRecoverySnapshot('Before recovery snapshot restore', data)
+      setSnapshots(nextSnapshots)
+      const restored = migratePhase4(snapshot.data as unknown as Record<string, unknown>)
+      const results = validateData(restored)
+      if (results.some(issue => issue.level === 'Error')) throw new Error('Snapshot failed current integrity validation')
+      setData(restored)
+      setIntegrity(results)
+      setNotice('Local recovery snapshot restored successfully.')
+    } catch (error) {
+      setNotice(`Snapshot restore failed: ${error instanceof Error ? error.message : 'Unknown error'}. Current data is unchanged.`)
+    }
+  }
+  return <div className="data-panel-backdrop" onMouseDown={event => { if (event.target === event.currentTarget) onClose() }}><aside className="data-panel" role="dialog" aria-modal="true" aria-labelledby="data-management-title"><header><div><span className="eyebrow">Reliability and recovery</span><h2 id="data-management-title">Data Management</h2></div><button onClick={onClose} aria-label="Close data management">×</button></header><div className="data-panel-body">
+    <section><h3>Storage information</h3><div className="storage-details"><div><span>Storage mode</span><b>Browser-local</b></div><div><span>Last successful save</span><b>{formatTimestamp(metadata.lastSuccessfulSave)}</b></div><div><span>Last backup export</span><b>{formatTimestamp(metadata.lastBackupExport)}</b></div><div><span>Schema version</span><b>{data.version}</b></div></div><p>Records are specific to this browser, browser profile and application origin. They are not synchronized across devices or users.</p></section>
+    <section><h3>Record counts</h3><div className="count-grid">{Object.entries(counts).map(([key, value]) => <div key={key}><span>{key.replace(/([A-Z])/g, ' $1')}</span><b>{value}</b></div>)}</div></section>
+    <section><h3>Exports and import</h3><div className="data-actions"><button className="primary" onClick={exportBackup}>Export full JSON backup</button><button className="secondary" onClick={() => fileRef.current?.click()}>Import JSON backup</button><button className="secondary" onClick={() => download('Hiring-Transformation-Complete-Task-Register.csv', tasksToCsv(data.tasks), 'text/csv')}>Export complete task CSV</button><button className="secondary" onClick={() => download('Hiring-Transformation-Filtered-Task-Register.csv', tasksToCsv(quickViewTasks(data, quickView)), 'text/csv')}>Export filtered task CSV</button><input ref={fileRef} type="file" hidden accept=".json,application/json" onChange={event => selectFile(event.target.files?.[0])}/></div><small>Filtered CSV uses the active saved quick view: <b>{quickView}</b>.</small></section>
+    {preview && <section className="import-preview"><h3>Import preview</h3><div className="storage-details"><div><span>File</span><b>{preview.fileName}</b></div><div><span>Backup date</span><b>{formatTimestamp(preview.exportedAt)}</b></div><div><span>Schema</span><b>{preview.schemaVersion ?? 'Unknown'}</b></div><div><span>Compatibility</span><b>{preview.legacy ? 'Legacy backup' : preview.data ? 'Compatible envelope' : 'Invalid'}</b></div></div>{preview.upgraded && <div className="count-grid">{Object.entries(recordCounts(preview.upgraded)).map(([key, value]) => <div key={key}><span>{key.replace(/([A-Z])/g, ' $1')}</span><b>{value}</b></div>)}</div>}<div className="integrity-results">{preview.issues.map((issue, index) => <div className={issue.level.toLowerCase()} key={`${issue.code}-${index}`}><b>{issue.level}</b><span>{issue.description}</span></div>)}</div><p>Restoring replaces applicable current records. A pre-import local recovery snapshot is required first.</p><button className="primary" disabled={!preview.upgraded || preview.issues.some(issue => issue.level === 'Error')} onClick={restoreImport}>Confirm restore</button></section>}
+    <section><div className="section-inline"><h3>Data integrity check</h3><button className="secondary" onClick={() => setIntegrity(validateData(data))}>Run check</button></div>{integrity.length > 0 && <div className="integrity-results">{integrity.map(issue => <div className={issue.level.toLowerCase()} key={issue.code}><b>{issue.level}</b><span>{issue.description}</span></div>)}</div>}</section>
+    <section><h3>Local recovery snapshots</h3><p>Up to five snapshots are retained locally before significant operations. They are not a substitute for externally saved JSON backups.</p><div className="snapshot-list">{snapshots.length ? snapshots.map(snapshot => <article key={snapshot.id}><div><b>{formatTimestamp(snapshot.createdAt)}</b><span>{snapshot.reason}</span><small>{snapshot.counts.tasks} tasks · {snapshot.counts.decisions} decisions · {snapshot.counts.risks} risks</small></div><button className="secondary" onClick={() => restoreSnapshot(snapshot)}>Restore</button><button className="text-danger" onClick={() => { if (confirm('Delete this local recovery snapshot?')) { try { setSnapshots(deleteRecoverySnapshot(snapshot.id)) } catch (error) { setNotice(`Snapshot deletion failed: ${error instanceof Error ? error.message : 'Unknown error'}.`) } } }}>Delete</button></article>) : <Empty>No local recovery snapshots are available.</Empty>}</div></section>
+    <section><h3>Local activity history</h3><p>This is a bounded local history, not an enterprise-grade audit trail.</p><div className="history-list">{data.history.length ? data.history.slice(0, 25).map(entry => <div key={entry.id}><span>{new Date(entry.timestamp).toLocaleString()}</span><b>{entry.recordType} {entry.recordId} · {entry.field}</b><small>{JSON.stringify(entry.previousValue)} → {JSON.stringify(entry.newValue)}</small></div>) : <Empty>No meaningful changes have been recorded since history was enabled.</Empty>}</div></section>
+  </div></aside></div>
+}
+
 export default function App() {
   const loaded = useMemo(loadData, [])
   const [data, setData] = useState<AppData>(loaded.data)
@@ -494,12 +593,30 @@ export default function App() {
   const [taskQuickView, setTaskQuickView] = useState('all')
   const [governanceTab, setGovernanceTab] = useState('decisions')
   const [notice, setNotice] = useState(loaded.message ?? '')
-  const importRef = useRef<HTMLInputElement>(null)
+  const [metadata, setMetadata] = useState<StorageMetadata>(() => readStorageMetadata())
+  const [snapshots, setSnapshots] = useState<RecoverySnapshot[]>(() => readSnapshots())
+  const [dataPanelOpen, setDataPanelOpen] = useState(false)
+  const [saveError, setSaveError] = useState('')
+  const historyBaseline = useRef<AppData>(loaded.data)
   useEffect(() => {
     if (!loaded.persistent) return
-    try { localStorage.setItem(STORAGE_KEY, JSON.stringify(data)) }
-    catch { setNotice('Automatic save failed. Changes remain available for this session only.') }
+    try {
+      setMetadata(saveAppData(data))
+      setSaveError('')
+    } catch (error) {
+      const message = `Automatic save failed: ${error instanceof Error ? error.message : 'browser storage is unavailable'}. Changes remain available in this session; export a backup before closing.`
+      setSaveError(message)
+      setNotice(message)
+    }
   }, [data, loaded.persistent])
+  useEffect(() => {
+    const timer = window.setTimeout(() => {
+      const changes = meaningfulChanges(historyBaseline.current, data)
+      historyBaseline.current = data
+      if (changes.length) setData(current => appendHistory(current, changes))
+    }, 650)
+    return () => window.clearTimeout(timer)
+  }, [data])
   const openAdd = () => setEditing({
     id: `T${String(Math.max(0, ...data.tasks.map(t => Number(t.id.replace(/\D/g, '')) || 0)) + 1).padStart(2, '0')}`,
     title: '', description: '', workstreamId: data.workstreams[0].id, priority: 'P1', pmRole: 'Facilitate',
@@ -526,46 +643,39 @@ export default function App() {
     })
     setEditing(null); setNotice(`${task.id} saved across all views.`)
   }
-  const importJson = async (file?: File) => {
-    if (!file || !confirm('Importing a backup will replace current local data. Continue?')) return
-    try {
-      if (loaded.persistent) localStorage.setItem(`${STORAGE_KEY}-pre-import-backup-${Date.now()}`, JSON.stringify(data))
-      const parsed = JSON.parse(await file.text()) as unknown as Record<string, unknown>
-      if (!Array.isArray(parsed.tasks) || !Array.isArray(parsed.milestones)) throw new Error()
-      if (parsed.version === 1) {
-        setData(migratePhase1(parsed))
-        setNotice('Phase 1 backup imported and upgraded. Recognized starter records were replaced; user-created tasks were preserved.')
-      } else if (parsed.version === 2) {
-        setData(migratePhase4(migratePhase3(parsed)))
-        setNotice('Phase 2 backup imported and upgraded with blank daily orchestration fields.')
-      } else if (parsed.version === 3) {
-        setData(migratePhase4(parsed))
-        setNotice('Phase 3 backup imported and upgraded with strategic governance fields.')
-      } else if (parsed.version === 4) {
-        setData(migratePhase4(parsed))
-        setNotice('Backup imported successfully.')
-      } else throw new Error()
-    } catch { setNotice('Import failed. Choose a valid PM Command Center JSON backup.') }
-    if (importRef.current) importRef.current.value = ''
-  }
   const openTaskView = (quickView: string) => { setTaskQuickView(quickView); setView('tasks') }
   const archiveTask = (task: Task) => {
-    setData(current => ({ ...current, tasks: current.tasks.map(item => item.id === task.id ? { ...item, archived: true, lastUpdated: todayIso() } : item) }))
-    setEditing(null)
-    setNotice(`${task.id} archived.`)
+    try {
+      setSnapshots(createRecoverySnapshot(`Before archiving task ${task.id}`, data))
+      setData(current => ({ ...current, tasks: current.tasks.map(item => item.id === task.id ? { ...item, archived: true, lastUpdated: todayIso() } : item) }))
+      setEditing(null)
+      setNotice(`${task.id} archived after a local recovery snapshot was created.`)
+    } catch (error) {
+      setNotice(`${task.id} was not archived because a recovery snapshot could not be created: ${error instanceof Error ? error.message : 'browser storage is unavailable'}.`)
+    }
+  }
+  const archiveRisk = (risk: Risk) => {
+    try {
+      setSnapshots(createRecoverySnapshot(`Before archiving risk ${risk.id}`, data))
+      setData(current => ({ ...current, risks: current.risks.map(item => item.id === risk.id ? { ...item, archived: true } : item) }))
+      setNotice(`${risk.id} archived after a local recovery snapshot was created.`)
+    } catch (error) {
+      setNotice(`${risk.id} was not archived because a recovery snapshot could not be created: ${error instanceof Error ? error.message : 'browser storage is unavailable'}.`)
+    }
   }
   const page = view === 'command' ? <CommandCenter data={data} setData={setData} openTask={setEditing} setView={setView} openTaskView={openTaskView}/>
     : view === 'timeline' ? <Timeline data={data} setData={setData} openTask={setEditing}/>
     : view === 'weekly' ? <Weekly data={data} setData={setData} openTask={setEditing}/>
     : view === 'tasks' ? <TaskRegister data={data} setData={setData} openTask={setEditing} addTask={openAdd} quickView={taskQuickView} setQuickView={setTaskQuickView}/>
     : view === 'decisions' ? <DecisionsView data={data} setData={setData} openTask={setEditing} activeTab={governanceTab} setActiveTab={setGovernanceTab}/>
-    : view === 'risks' ? <RisksView data={data} setData={setData}/>
+    : view === 'risks' ? <RisksView data={data} setData={setData} archiveRisk={archiveRisk}/>
     : <WorkstreamsView data={data} openTask={setEditing}/>
   return <div className="app-shell">
-    <header className="topbar"><div className="brand"><span className="brand-mark">HT</span><div><b>Hiring Transformation</b><span>PM Command Center</span></div></div><nav aria-label="Primary navigation">{views.map(v => <button key={v.id} className={view === v.id ? 'active' : ''} onClick={() => setView(v.id)}>{v.label}</button>)}</nav><div className="top-actions"><span className={`storage ${loaded.persistent ? 'saved' : 'session'}`}><i/>{loaded.persistent ? 'Local auto-save' : 'Session only'}</span><button className="secondary" onClick={() => download('pm-command-center-backup.json', JSON.stringify(data, null, 2), 'application/json')}>Backup JSON</button><button className="secondary" onClick={() => importRef.current?.click()}>Import</button><input ref={importRef} type="file" accept=".json,application/json" hidden onChange={e => importJson(e.target.files?.[0])}/><button className="primary" onClick={openAdd}>+ Add task</button></div></header>
+    <header className="topbar"><div className="brand"><span className="brand-mark">HT</span><div><b>Hiring Transformation</b><span>PM Command Center</span></div></div><nav aria-label="Primary navigation">{views.map(v => <button key={v.id} className={view === v.id ? 'active' : ''} onClick={() => setView(v.id)}>{v.label}</button>)}</nav><div className="top-actions"><span className={`storage ${saveError ? 'error' : loaded.persistent ? 'saved' : 'session'}`} title={saveError || (metadata.lastSuccessfulSave ? `Last saved ${new Date(metadata.lastSuccessfulSave).toLocaleString()}` : 'Not saved yet')}><i/>{saveError ? 'Save failed' : loaded.persistent ? 'Browser-local' : 'Session only'}</span><button className="secondary" onClick={() => setDataPanelOpen(true)}>Data</button><button className="primary" onClick={openAdd}>+ Add task</button></div></header>
     <div className="contextbar"><div><span>Today</span><b>{new Date().toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric', year: 'numeric' })}</b></div><label><span>Workstream</span><select value={data.preferences.workstreamFilter} onChange={e => setData(d => ({ ...d, preferences: { ...d.preferences, workstreamFilter: e.target.value } }))}><option value="all">All workstreams</option>{data.workstreams.map(w => <option key={w.id} value={w.id}>{w.name}</option>)}</select></label><label><span>Selected week</span><select value={data.preferences.selectedWeek} onChange={e => setData(d => ({ ...d, preferences: { ...d.preferences, selectedWeek: Number(e.target.value) } }))}>{weeks.map((w, i) => <option value={i} key={w.label}>{w.label}</option>)}</select></label><div className="context-note"><b>Personal PM workspace</b><span>Monday.com remains shared governance</span></div></div>
     {notice && <div className="notice" role="status"><span>{notice}</span><button onClick={() => setNotice('')} aria-label="Dismiss message">×</button></div>}
     <main>{page}</main>
     {editing && <TaskDrawer task={editing} workstreams={data.workstreams} onSave={saveTask} onClose={() => setEditing(null)} onArchive={archiveTask}/>}
+    {dataPanelOpen && <DataManagement data={data} setData={setData} metadata={metadata} setMetadata={setMetadata} snapshots={snapshots} setSnapshots={setSnapshots} quickView={taskQuickView} setNotice={setNotice} onClose={() => setDataPanelOpen(false)}/>}
   </div>
 }

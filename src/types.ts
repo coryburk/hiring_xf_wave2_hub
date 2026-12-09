@@ -139,8 +139,18 @@ export interface Preferences {
   workstreamFilter: string
 }
 
+export interface ChangeHistoryEntry {
+  id: string
+  timestamp: string
+  recordId: string
+  recordType: 'Task' | 'Decision' | 'Risk' | 'Readiness' | 'Coverage'
+  field: string
+  previousValue: unknown
+  newValue: unknown
+}
+
 export interface AppData {
-  version: 4
+  version: 5
   tasks: Task[]
   milestones: Milestone[]
   workstreams: Workstream[]
@@ -149,4 +159,5 @@ export interface AppData {
   readiness: ReadinessAssessment
   coverage: CoverageOutcome
   preferences: Preferences
+  history: ChangeHistoryEntry[]
 }
