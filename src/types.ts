@@ -36,6 +36,10 @@ export interface Task {
   evidenceLink: string
   acceptedOwner: string
   confirmedCommitmentDate: string
+  deferredAt: string
+  deferralReason: string
+  deferralReviewDate: string
+  revisedDueDate: string
   lastUpdated: string
   completionDate: string | null
   archived: boolean
@@ -137,6 +141,9 @@ export interface CoverageOutcome {
 export interface Preferences {
   selectedWeek: number
   workstreamFilter: string
+  upcomingCriticalExpanded: boolean
+  priorCompletedExpanded: boolean
+  welcomeDismissed: boolean
 }
 
 export interface ChangeHistoryEntry {
@@ -150,7 +157,7 @@ export interface ChangeHistoryEntry {
 }
 
 export interface AppData {
-  version: 5
+  version: 6
   tasks: Task[]
   milestones: Milestone[]
   workstreams: Workstream[]

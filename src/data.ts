@@ -43,6 +43,10 @@ const task = (input: Pick<Task, 'id' | 'title' | 'workstreamId' | 'priority' | '
   evidenceLink: '',
   acceptedOwner: '',
   confirmedCommitmentDate: '',
+  deferredAt: '',
+  deferralReason: '',
+  deferralReviewDate: '',
+  revisedDueDate: '',
   lastUpdated: '2026-12-09',
   completionDate: null,
   archived: false,
@@ -185,7 +189,7 @@ export const coverage = {
 }
 
 export const initialData: AppData = {
-  version: 5,
+  version: 6,
   tasks,
   milestones,
   workstreams,
@@ -193,6 +197,6 @@ export const initialData: AppData = {
   risks,
   readiness,
   coverage,
-  preferences: { selectedWeek: currentWeekIndex(), workstreamFilter: 'all' },
+  preferences: { selectedWeek: currentWeekIndex(), workstreamFilter: 'all', upcomingCriticalExpanded: true, priorCompletedExpanded: false, welcomeDismissed: false },
   history: [],
 }

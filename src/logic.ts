@@ -12,7 +12,13 @@ export function withTaskStatus(task: Task, status: Task['status'], now = todayIs
   if (status === 'Done' && task.status !== 'Done') {
     return { ...task, status, previousStatus: task.status, completionDate: now, lastUpdated: now }
   }
-  return { ...task, status, completionDate: status === 'Done' ? (task.completionDate ?? now) : null, lastUpdated: now }
+  return {
+    ...task,
+    status,
+    deferredAt: status === 'Deferred' && task.status !== 'Deferred' ? now : task.deferredAt,
+    completionDate: status === 'Done' ? (task.completionDate ?? now) : null,
+    lastUpdated: now,
+  }
 }
 
 export function toggleTaskCompletion(task: Task, now = todayIso()): Task {
@@ -83,7 +89,7 @@ export function milestoneHealthDetails(milestone: Milestone, data: AppData, now 
   }
   const outstandingPrerequisites = linked.flatMap(task => task.dependencyIds.filter(id => data.tasks.find(item => item.id === id)?.status !== 'Done'))
   const blocked = linked.find(task => task.status === 'Blocked') ?? linked.flatMap(task => task.dependencyIds.map(id => data.tasks.find(item => item.id === id))).find(task => task?.status === 'Blocked')
-  if (blocked) return { health: 'Blocked', reason: `${blocked.id} is explicitly blocked.`, source: 'System-derived' }
+  if (blocked) return { health: 'Blocked', reason: `${blocked.title} (${blocked.id}) is explicitly blocked.`, source: 'System-derived' }
   if (milestone.id === 'M03') {
     const blockedDimension = data.readiness.dimensions.find(dimension => dimension.status === 'Blocked')
     if (blockedDimension) return { health: 'Blocked', reason: `${blockedDimension.name} is assessed as blocked.`, source: 'System-derived' }
@@ -98,10 +104,10 @@ export function milestoneHealthDetails(milestone: Milestone, data: AppData, now 
   if (linked.every(task => task.status === 'Done')) return { health: 'Complete', reason: 'All linked milestone tasks are complete.', source: 'System-derived' }
   const linkedRisk = data.risks.find(risk => !risk.archived && risk.status !== 'Resolved' && risk.linkedMilestoneIds?.includes(milestone.id))
   const overdueDependency = outstandingPrerequisites.map(id => data.tasks.find(task => task.id === id)).find(task => task && isOverdue(task, now))
-  if (overdueDependency) return { health: 'At risk', reason: `Outstanding prerequisite ${overdueDependency.id} is overdue.`, source: 'System-derived' }
-  if (linkedRisk) return { health: 'At risk', reason: `${linkedRisk.id} is an unresolved linked ${linkedRisk.status.toLowerCase()}.`, source: 'System-derived' }
+  if (overdueDependency) return { health: 'At risk', reason: `Outstanding prerequisite ${overdueDependency.title} (${overdueDependency.id}) is overdue.`, source: 'System-derived' }
+  if (linkedRisk) return { health: 'At risk', reason: `${linkedRisk.description} (${linkedRisk.id}) is an unresolved linked ${linkedRisk.status.toLowerCase()}.`, source: 'System-derived' }
   if (milestone.date < now) return { health: 'At risk', reason: 'The target date has passed and linked work is not complete.', source: 'System-derived' }
-  if (outstandingPrerequisites.length) return { health: 'At risk', reason: `Outstanding prerequisites: ${[...new Set(outstandingPrerequisites)].join(', ')}.`, source: 'System-derived' }
+  if (outstandingPrerequisites.length) return { health: 'At risk', reason: `Outstanding prerequisites: ${[...new Set(outstandingPrerequisites)].map(id => { const task = data.tasks.find(item => item.id === id); return task ? `${task.title} (${id})` : `[Missing: ${id}]` }).join(', ')}.`, source: 'System-derived' }
   return { health: 'On track', reason: 'Linked work is reviewed with no overdue prerequisites, blockers or linked unresolved risks.', source: 'System-derived' }
 }
 
@@ -114,7 +120,11 @@ export function escapeCsv(value: unknown) {
   return `"${text.replaceAll('"', '""')}"`
 }
 
-export function tasksToCsv(tasks: Task[]) {
-  const keys: (keyof Task)[] = ['id', 'title', 'description', 'workstreamId', 'priority', 'pmRole', 'owner', 'partners', 'startDate', 'dueDate', 'dateConfidence', 'status', 'definitionOfDone', 'dependencyIds', 'notes', 'nextAction', 'followUpDate', 'waitingOn', 'evidenceLink', 'acceptedOwner', 'confirmedCommitmentDate', 'lastUpdated', 'completionDate']
-  return [keys.join(','), ...tasks.map(t => keys.map(k => escapeCsv(Array.isArray(t[k]) ? (t[k] as string[]).join('; ') : t[k])).join(','))].join('\n')
+export function tasksToCsv(tasks: Task[], referenceTasks: Task[] = tasks) {
+  const keys: (keyof Task)[] = ['id', 'title', 'description', 'workstreamId', 'priority', 'pmRole', 'owner', 'partners', 'startDate', 'dueDate', 'revisedDueDate', 'dateConfidence', 'status', 'deferredAt', 'deferralReason', 'deferralReviewDate', 'definitionOfDone', 'dependencyIds', 'notes', 'nextAction', 'followUpDate', 'waitingOn', 'evidenceLink', 'acceptedOwner', 'confirmedCommitmentDate', 'lastUpdated', 'completionDate']
+  const headers = [...keys, 'dependencyTitles']
+  return [headers.join(','), ...tasks.map(task => [
+    ...keys.map(key => escapeCsv(Array.isArray(task[key]) ? (task[key] as string[]).join('; ') : task[key])),
+    escapeCsv(task.dependencyIds.map(id => referenceTasks.find(item => item.id === id)?.title ?? `[Missing: ${id}]`).join('; ')),
+  ].join(','))].join('\n')
 }

@@ -13,7 +13,7 @@ export interface IntegrityIssue {
 const taskStatuses: TaskStatus[] = ['Not verified', 'Not started', 'In progress', 'Blocked', 'Done', 'Deferred']
 const decisionStatuses = ['Not verified', 'Open', 'In review', 'Resolved', 'Deferred']
 const riskStatuses = ['Not verified', 'Planning risk', 'Active issue', 'Monitoring', 'Resolved']
-const dateFields = ['startDate', 'dueDate', 'completionDate', 'followUpDate', 'confirmedCommitmentDate'] as const
+const dateFields = ['startDate', 'dueDate', 'completionDate', 'followUpDate', 'confirmedCommitmentDate', 'deferredAt', 'deferralReviewDate', 'revisedDueDate'] as const
 const isValidDate = (value: unknown) => !value || (typeof value === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(value) && !Number.isNaN(new Date(`${value}T12:00:00`).getTime()))
 
 function duplicateIds(ids: string[]) {
@@ -139,7 +139,7 @@ export function validateBackup(input: unknown): BackupValidation {
   const data = (isEnvelope ? raw.data : raw) as Record<string, unknown>
   const schemaVersion = Number((isEnvelope ? raw.schemaVersion : data?.version) ?? 0)
   if (!isEnvelope) issues.push({ level: 'Warning', code: 'legacy-backup', description: 'Legacy backup has no application identifier or export metadata. Review compatibility before restoring.' })
-  if (!Number.isInteger(schemaVersion) || schemaVersion < 1 || schemaVersion > 5) issues.push({ level: 'Error', code: 'schema-version', description: `Unsupported schema version: ${schemaVersion || 'missing'}.` })
+  if (!Number.isInteger(schemaVersion) || schemaVersion < 1 || schemaVersion > 6) issues.push({ level: 'Error', code: 'schema-version', description: `Unsupported schema version: ${schemaVersion || 'missing'}.` })
   for (const key of ['tasks', 'milestones', 'workstreams', 'decisions', 'risks']) {
     if (!Array.isArray(data?.[key])) issues.push({ level: 'Error', code: `structure-${key}`, description: `Required record array "${key}" is missing or invalid.` })
   }
