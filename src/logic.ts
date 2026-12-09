@@ -1,7 +1,7 @@
 import type { AppData, Health, Milestone, Task } from './types'
 
 export const todayIso = () => new Date().toISOString().slice(0, 10)
-export const formatDate = (date: string) => new Date(`${date}T12:00:00`).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' })
+export const formatDate = (date: string) => date ? new Date(`${date}T12:00:00`).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' }) : 'To be confirmed'
 export const isOverdue = (task: Task, now = todayIso()) => task.dueDate < now && !['Done', 'Deferred'].includes(task.status)
 export const hasOutstandingDependency = (task: Task, tasks: Task[]) =>
   task.dependencyIds.some(id => tasks.find(t => t.id === id)?.status !== 'Done')
@@ -10,11 +10,14 @@ export function metrics(data: AppData, now = todayIso()) {
   const active = data.tasks.filter(t => !t.archived && t.status !== 'Deferred')
   const done = active.filter(t => t.status === 'Done')
   const unverified = active.filter(t => t.status === 'Not verified')
+  const reviewed = active.filter(t => t.status !== 'Not verified')
   return {
     total: active.length,
     done: done.length,
     unverified: unverified.length,
     completion: active.length ? Math.round(done.length / active.length * 100) : 0,
+    reviewedCompletion: reviewed.length ? Math.round(done.length / reviewed.length * 100) : null,
+    reviewed: reviewed.length,
     critical: active.filter(t => t.priority === 'P0' && t.status !== 'Done').length,
     overdue: active.filter(t => isOverdue(t, now)).length,
     blocked: active.filter(t => t.status === 'Blocked').length,
@@ -23,6 +26,11 @@ export function metrics(data: AppData, now = todayIso()) {
 
 export function milestoneHealth(milestone: Milestone, data: AppData, now = todayIso()): Health {
   const linked = milestone.linkedTaskIds.map(id => data.tasks.find(t => t.id === id)).filter(Boolean) as Task[]
+  if (milestone.businessOutcome) {
+    if (milestone.actualValue != null) return milestone.actualValue >= 80 ? 'Complete' : 'At risk'
+    if (linked.some(t => t.status === 'Blocked')) return 'Blocked'
+    return 'Not verified'
+  }
   if (!linked.length || linked.some(t => t.status === 'Not verified')) return 'Not verified'
   if (linked.some(t => t.status === 'Blocked')) return 'Blocked'
   if (linked.every(t => t.status === 'Done')) return 'Complete'

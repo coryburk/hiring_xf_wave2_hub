@@ -4,6 +4,7 @@ import { formatDate, hasOutstandingDependency, isOverdue, metrics, milestoneHeal
 import type { AppData, Decision, Health, Risk, Task, TaskStatus, ViewId } from './types'
 
 const STORAGE_KEY = 'hiring-transformation-pm-command-center-v1'
+const PHASE_1_STARTER_IDS = new Set(['T-001', 'T-002', 'T-003', 'T-004', 'T-005', 'T-006', 'T-007', 'T-008', 'T-009'])
 const views: { id: ViewId; label: string }[] = [
   { id: 'command', label: 'Command Center' },
   { id: 'timeline', label: 'Master Timeline' },
@@ -19,6 +20,30 @@ function cloneInitial(): AppData {
   return JSON.parse(JSON.stringify(initialData)) as AppData
 }
 
+function migratePhase1(raw: Record<string, unknown>): AppData {
+  const previousTasks = Array.isArray(raw.tasks) ? raw.tasks as Task[] : []
+  const userTasks = previousTasks.filter(task => !PHASE_1_STARTER_IDS.has(task.id))
+  const previousPreferences = raw.preferences as AppData['preferences'] | undefined
+  const previousMilestones = Array.isArray(raw.milestones) ? raw.milestones as AppData['milestones'] : []
+  const previousRisks = Array.isArray(raw.risks) ? raw.risks as Risk[] : []
+  const next = cloneInitial()
+  const priorCoverage = previousMilestones.find(milestone => milestone.id === 'M05')?.actualValue
+  return {
+    ...next,
+    tasks: [...next.tasks, ...userTasks],
+    milestones: next.milestones.map(milestone => milestone.id === 'M05' && priorCoverage != null ? { ...milestone, actualValue: priorCoverage } : milestone),
+    risks: next.risks.map(risk => {
+      const previous = previousRisks.find(item => item.id === risk.id)
+      return previous ? { ...risk, mitigation: previous.mitigation, owner: previous.owner, status: previous.status, archived: previous.archived } : risk
+    }),
+    preferences: previousPreferences ? {
+      ...next.preferences,
+      selectedWeek: Number.isInteger(previousPreferences.selectedWeek) && previousPreferences.selectedWeek >= 0 && previousPreferences.selectedWeek < weeks.length ? previousPreferences.selectedWeek : next.preferences.selectedWeek,
+      workstreamFilter: next.workstreams.some(workstream => workstream.id === previousPreferences.workstreamFilter) ? previousPreferences.workstreamFilter : 'all',
+    } : next.preferences,
+  }
+}
+
 function loadData(): { data: AppData; persistent: boolean; message?: string } {
   try {
     const probe = '__pm_storage_probe__'
@@ -26,9 +51,15 @@ function loadData(): { data: AppData; persistent: boolean; message?: string } {
     localStorage.removeItem(probe)
     const saved = localStorage.getItem(STORAGE_KEY)
     if (!saved) return { data: cloneInitial(), persistent: true }
-    const parsed = JSON.parse(saved) as AppData
-    if (parsed.version !== 1 || !Array.isArray(parsed.tasks)) throw new Error('Unsupported backup')
-    return { data: parsed, persistent: true }
+    const parsed = JSON.parse(saved) as Record<string, unknown>
+    if (!Array.isArray(parsed.tasks)) throw new Error('Unsupported backup')
+    if (parsed.version === 1) {
+      const backupKey = `${STORAGE_KEY}-phase1-backup`
+      if (!localStorage.getItem(backupKey)) localStorage.setItem(backupKey, saved)
+      return { data: migratePhase1(parsed), persistent: true, message: 'Phase 1 data was backed up locally. Production records are ready; user-created tasks and preferences were preserved.' }
+    }
+    if (parsed.version !== 2) throw new Error('Unsupported backup')
+    return { data: parsed as unknown as AppData, persistent: true }
   } catch {
     return { data: cloneInitial(), persistent: false, message: 'Browser storage is unavailable. Changes are session-only.' }
   }
@@ -74,7 +105,8 @@ function CommandCenter({ data, openTask, setView }: { data: AppData; openTask: (
   const kpis = [
     ['Total responsibilities', String(m.total), `${m.unverified} not verified`, 'blue'],
     ['Completed responsibilities', String(m.done), m.unverified ? 'Review required' : 'Statuses reviewed', 'teal'],
-    ['Completion percentage', m.unverified ? 'Unverified' : `${m.completion}%`, `${m.done} of ${m.total} active`, 'purple'],
+    ['Overall completion', `${m.completion}%`, `${m.done} of ${m.total} active · includes unverified`, 'purple'],
+    ['Reviewed completion', m.reviewedCompletion == null ? 'Unverified' : `${m.reviewedCompletion}%`, `${m.reviewed} reviewed · ${m.unverified} unverified`, 'teal'],
     ['Critical-path outstanding', String(m.critical), 'P0 responsibilities', 'amber'],
     ['Overdue actions', String(m.overdue), 'Incomplete past due', 'red'],
     ['Blocked actions', String(m.blocked), 'Explicitly blocked', 'red'],
@@ -113,7 +145,7 @@ function CommandCenter({ data, openTask, setView }: { data: AppData; openTask: (
   </div>
 }
 
-function Timeline({ data, openTask }: { data: AppData; openTask: (t: Task) => void }) {
+function Timeline({ data, setData, openTask }: { data: AppData; setData: React.Dispatch<React.SetStateAction<AppData>>; openTask: (t: Task) => void }) {
   const lanes = data.workstreams.map(ws => ({ ...ws, tasks: data.tasks.filter(t => t.workstreamId === ws.id && !t.archived) }))
   const left = (date: string) => Math.max(0, Math.min(100, ((new Date(date).getTime() - new Date('2026-12-07').getTime()) / (55 * 86400000)) * 100))
   return <div className="page-stack">
@@ -121,15 +153,15 @@ function Timeline({ data, openTask }: { data: AppData; openTask: (t: Task) => vo
     <Section title="Workstream roadmap" eyebrow="8 weekly periods">
       <div className="roadmap-wrap"><div className="roadmap">
         <div className="roadmap-head"><div>Workstream</div>{weeks.map(w => <div key={w.label}>{w.label}</div>)}</div>
-        {lanes.map(lane => <div className="roadmap-row" key={lane.id}><div className="lane-label"><i style={{ background: lane.color }}/><span><b>{lane.name}</b><small>{lane.owner}</small></span></div><div className="lane-track">
+        {lanes.map(lane => <div className="roadmap-row" style={{ minHeight: `${Math.max(70, lane.tasks.length * 18 + 24)}px` }} key={lane.id}><div className="lane-label"><i style={{ background: lane.color }}/><span><b>{lane.name}</b><small>{lane.owner}</small></span></div><div className="lane-track">
           <div className="week-grid">{weeks.map(w => <span key={w.label}/>)}</div>
-          {lane.tasks.map((t, index) => <button key={t.id} onClick={() => openTask(t)} className={`gantt-bar ${t.dateConfidence === 'Proposed' ? 'dashed' : ''}`} style={{ left: `${left(t.startDate)}%`, width: `${Math.max(3, left(t.dueDate) - left(t.startDate) + 1.8)}%`, top: `${10 + index * 18}px`, backgroundColor: lane.color }} title={`${t.id}: ${t.title}`}><span>{t.id} · {t.title}</span></button>)}
+          {lane.tasks.map((t, index) => <button key={t.id} onClick={() => openTask(t)} className={`gantt-bar ${t.dateConfidence === 'Proposed' ? 'dashed' : ''}`} style={{ left: `${left(t.startDate || t.dueDate)}%`, width: `${Math.max(3, left(t.dueDate) - left(t.startDate || t.dueDate) + 1.8)}%`, top: `${10 + index * 18}px`, backgroundColor: lane.color }} title={`${t.id}: ${t.title}`}><span>{t.id} · {t.title}</span></button>)}
           {data.milestones.filter(m => m.workstreamIds.includes(lane.id)).map(m => <span key={m.id} className={`milestone-marker ${m.confidence === 'Proposed' ? 'dashed' : ''}`} style={{ left: `${left(m.date)}%` }} title={`${m.id}: ${m.title}`} />)}
         </div></div>)}
       </div></div>
     </Section>
     <Section title="Milestone register" eyebrow="Dates and derived health">
-      <div className="cards-row">{data.milestones.map(m => <article className="milestone-card" key={m.id}><div><span className="id-badge">{m.id}</span><Confidence value={m.confidence} /></div><h3>{m.title}</h3><p>{formatDate(m.date)}{m.endDate ? ` – ${formatDate(m.endDate)}` : ''}</p><StatusPill value={milestoneHealth(m, data)} />{m.businessOutcome && <small>Actual coverage: <b>Unknown until verified data is entered</b></small>}</article>)}</div>
+      <div className="cards-row">{data.milestones.map(m => <article className="milestone-card" key={m.id}><div><span className="id-badge">{m.id}</span><Confidence value={m.confidence} /></div><h3>{m.title}</h3><p>{formatDate(m.date)}{m.endDate ? ` – ${formatDate(m.endDate)}` : ''}</p><StatusPill value={milestoneHealth(m, data)} />{m.businessOutcome && <label className="coverage-input">Verified actual coverage<input aria-label="Verified actual requisition coverage percentage" type="number" min="0" max="100" placeholder="Unknown" value={m.actualValue ?? ''} onChange={event => setData(current => ({ ...current, milestones: current.milestones.map(item => item.id === m.id ? { ...item, actualValue: event.target.value === '' ? null : Number(event.target.value) } : item) }))}/><span>%</span></label>}</article>)}</div>
     </Section>
   </div>
 }
@@ -173,7 +205,7 @@ function DecisionsView({ data, setData }: { data: AppData; setData: React.Dispat
   const updateDecision = (id: string, status: Decision['status']) => setData(d => ({ ...d, decisions: d.decisions.map(x => x.id === id ? { ...x, status } : x) }))
   const deps = data.tasks.filter(t => t.dependencyIds.length)
   return <div className="page-stack"><div className="page-intro"><div><span className="eyebrow">Alignment register</span><h1>Decisions & Dependencies</h1><p>Separate outstanding prerequisites from explicitly blocked work.</p></div></div>
-    <Section title="Decision register" eyebrow={`${data.decisions.filter(d => d.status !== 'Resolved').length} unresolved`}><div className="register-cards">{data.decisions.map(d => <article key={d.id}><div className="card-top"><span className="id-badge">{d.id}</span><select aria-label={`Status for ${d.id}`} value={d.status} onChange={e => updateDecision(d.id, e.target.value as Decision['status'])}><option>Not verified</option><option>Open</option><option>In review</option><option>Resolved</option><option>Deferred</option></select></div><h3>{d.title}</h3><p>{d.context}</p><dl><div><dt>Decision owner</dt><dd>{d.owner}</dd></div><div><dt>Target date</dt><dd>{formatDate(d.targetDate)}</dd></div><div><dt>Stakeholders</dt><dd>{d.stakeholders}</dd></div><div><dt>Linked tasks</dt><dd>{d.linkedTaskIds.join(', ')}</dd></div><div className="wide"><dt>Downstream impact</dt><dd>{d.downstreamImpact}</dd></div><div className="wide"><dt>Outcome</dt><dd>{d.outcome || 'Not recorded'}</dd></div></dl></article>)}</div></Section>
+    <Section title="Decision register" eyebrow={`${data.decisions.filter(d => d.status !== 'Resolved').length} unresolved`}><div className="register-cards">{data.decisions.map(d => <article key={d.id}><div className="card-top"><span className="id-badge">{d.id}</span><select aria-label={`Status for ${d.id}`} value={d.status} onChange={e => updateDecision(d.id, e.target.value as Decision['status'])}><option>Not verified</option><option>Open</option><option>In review</option><option>Resolved</option><option>Deferred</option></select></div><h3>{d.title}</h3><p>{d.context}</p><dl><div><dt>Decision owner</dt><dd>{d.owner}</dd></div><div><dt>Target date</dt><dd>{formatDate(d.targetDate)}<br/><Confidence value={d.dateConfidence}/></dd></div><div><dt>Stakeholders</dt><dd>{d.stakeholders}</dd></div><div><dt>Linked tasks</dt><dd>{d.linkedTaskIds.join(', ')}</dd></div><div className="wide"><dt>Downstream impact</dt><dd>{d.downstreamImpact}</dd></div><div className="wide"><dt>Outcome</dt><dd>{d.outcome || 'Not recorded'}</dd></div></dl></article>)}</div></Section>
     <Section title="Dependency view" eyebrow="Task-to-task prerequisites"><div className="table-scroll"><table><thead><tr><th>Prerequisite task</th><th>Dependent task</th><th>Dependency status</th><th>Accountable owner</th><th>Potential impact</th></tr></thead><tbody>{deps.flatMap(t => t.dependencyIds.map(id => { const before = data.tasks.find(x => x.id === id); return <tr key={`${id}-${t.id}`}><td><b>{id}</b> · {before?.title ?? 'Task not found'}</td><td><b>{t.id}</b> · {t.title}</td><td><StatusPill value={before?.status === 'Done' ? 'Complete' : 'Outstanding'}/></td><td>{t.owner}</td><td>{t.priority === 'P0' ? 'Critical path / milestone timing' : 'Dependent execution timing'}</td></tr> }))}</tbody></table></div></Section>
   </div>
 }
@@ -224,26 +256,38 @@ export default function App() {
     catch { setNotice('Automatic save failed. Changes remain available for this session only.') }
   }, [data, loaded.persistent])
   const openAdd = () => setEditing({
-    id: `T-${String(Math.max(0, ...data.tasks.map(t => Number(t.id.replace(/\D/g, '')) || 0)) + 1).padStart(3, '0')}`,
+    id: `T${String(Math.max(0, ...data.tasks.map(t => Number(t.id.replace(/\D/g, '')) || 0)) + 1).padStart(2, '0')}`,
     title: '', description: '', workstreamId: data.workstreams[0].id, priority: 'P1', pmRole: 'Facilitate',
     owner: '', partners: '', startDate: todayIso(), dueDate: todayIso(), dateConfidence: 'To be confirmed',
     status: 'Not verified', definitionOfDone: '', dependencyIds: [], notes: '', lastUpdated: todayIso(), completionDate: null, archived: false,
   })
   const saveTask = (task: Task) => {
-    setData(d => ({ ...d, tasks: d.tasks.some(t => t.id === task.id) ? d.tasks.map(t => t.id === task.id ? task : t) : [...d.tasks, task] }))
+    setData(d => {
+      const existing = d.tasks.find(item => item.id === task.id)
+      const updated = existing && existing.status !== 'Done' && task.status === 'Done'
+        ? { ...task, previousStatus: existing.status }
+        : task
+      return { ...d, tasks: existing ? d.tasks.map(item => item.id === task.id ? updated : item) : [...d.tasks, updated] }
+    })
     setEditing(null); setNotice(`${task.id} saved across all views.`)
   }
   const importJson = async (file?: File) => {
     if (!file || !confirm('Importing a backup will replace current local data. Continue?')) return
     try {
-      const parsed = JSON.parse(await file.text()) as AppData
-      if (parsed.version !== 1 || !Array.isArray(parsed.tasks) || !Array.isArray(parsed.milestones)) throw new Error()
-      setData(parsed); setNotice('Backup imported successfully.')
+      const parsed = JSON.parse(await file.text()) as unknown as Record<string, unknown>
+      if (!Array.isArray(parsed.tasks) || !Array.isArray(parsed.milestones)) throw new Error()
+      if (parsed.version === 1) {
+        setData(migratePhase1(parsed))
+        setNotice('Phase 1 backup imported and upgraded. Recognized starter records were replaced; user-created tasks were preserved.')
+      } else if (parsed.version === 2) {
+        setData(parsed as unknown as AppData)
+        setNotice('Backup imported successfully.')
+      } else throw new Error()
     } catch { setNotice('Import failed. Choose a valid PM Command Center JSON backup.') }
     if (importRef.current) importRef.current.value = ''
   }
   const page = view === 'command' ? <CommandCenter data={data} openTask={setEditing} setView={setView}/>
-    : view === 'timeline' ? <Timeline data={data} openTask={setEditing}/>
+    : view === 'timeline' ? <Timeline data={data} setData={setData} openTask={setEditing}/>
     : view === 'weekly' ? <Weekly data={data} setData={setData} openTask={setEditing}/>
     : view === 'tasks' ? <TaskRegister data={data} openTask={setEditing} addTask={openAdd} archiveTask={t => { if (confirm(`Archive ${t.id}: ${t.title}?`)) setData(d => ({ ...d, tasks: d.tasks.map(x => x.id === t.id ? { ...x, archived: true, lastUpdated: todayIso() } : x) })) }}/>
     : view === 'decisions' ? <DecisionsView data={data} setData={setData}/>

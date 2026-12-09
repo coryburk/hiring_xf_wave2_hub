@@ -1,76 +1,133 @@
 import type { AppData, Decision, Milestone, Risk, Task, Workstream } from './types'
 
 export const weeks = [
-  { label: 'Dec 7–13', start: '2026-12-07', end: '2026-12-13', objective: 'Validate scope and establish execution readiness.' },
-  { label: 'Dec 14–20', start: '2026-12-14', end: '2026-12-20', objective: 'Mobilize communications, training and population handoff.' },
-  { label: 'Dec 21–27', start: '2026-12-21', end: '2026-12-27', objective: 'Maintain critical-path continuity through holiday constraints.' },
-  { label: 'Dec 28–Jan 3', start: '2026-12-28', end: '2027-01-03', objective: 'Prepare readiness evidence and resolve open dependencies.' },
-  { label: 'Jan 4–10', start: '2027-01-04', end: '2027-01-10', objective: 'Assess proposed readiness criteria and close go-live gaps.' },
-  { label: 'Jan 11–17', start: '2027-01-11', end: '2027-01-17', objective: 'Orchestrate target go-live and monitor activation.' },
-  { label: 'Jan 18–24', start: '2027-01-18', end: '2027-01-24', objective: 'Stabilize execution and monitor adoption dependencies.' },
-  { label: 'Jan 25–31', start: '2027-01-25', end: '2027-01-31', objective: 'Validate coverage outcome and document next actions.' },
+  { label: 'Dec 7–13', start: '2026-12-07', end: '2026-12-13', objective: 'Mobilize data extraction and governance.' },
+  { label: 'Dec 14–20', start: '2026-12-14', end: '2026-12-20', objective: 'Leadership alignment, participant handoff, training launch and enablement.' },
+  { label: 'Dec 21–27', start: '2026-12-21', end: '2026-12-27', objective: 'Monitor training and activation progress, accounting for holiday availability.' },
+  { label: 'Dec 28–Jan 3', start: '2026-12-28', end: '2027-01-03', objective: 'Monitor readiness and outstanding dependencies.' },
+  { label: 'Jan 4–10', start: '2027-01-04', end: '2027-01-10', objective: 'Validate readiness and resolve launch blockers.' },
+  { label: 'Jan 11–17', start: '2027-01-11', end: '2027-01-17', objective: 'Launch and stabilize Wave 2.' },
+  { label: 'Jan 18–24', start: '2027-01-18', end: '2027-01-24', objective: 'Monitor adoption and progressive coverage.' },
+  { label: 'Jan 25–31', start: '2027-01-25', end: '2027-01-31', objective: 'Assess coverage target and capture learnings.' },
 ]
+
+export function currentWeekIndex(date = new Date().toISOString().slice(0, 10)) {
+  const index = weeks.findIndex(week => date >= week.start && date <= week.end)
+  if (index >= 0) return index
+  return date < weeks[0].start ? 0 : weeks.length - 1
+}
 
 export const workstreams: Workstream[] = [
-  { id: 'wave2-ken', name: 'Wave 2: Ken Schow', shortName: 'Wave 2', owner: 'Ken Schow / TA', objective: 'Coordinate TA-led Wave 2 activation and business engagement.', color: '#0064D2', stakeholders: 'TA leaders, Recruiters, OTA' },
-  { id: 'wave2-julie', name: 'Wave 2: Julie Cheng', shortName: 'Population', owner: 'Julie Cheng / TA', objective: 'Validate the in-scope requisition and interviewer population.', color: '#00A8AD', stakeholders: 'TA operations, Analytics, OTA' },
-  { id: 'bxe', name: 'BXE', shortName: 'BXE', owner: 'BXE leadership', objective: 'Define a responsible expansion direction without assuming commitment.', color: '#7C3AED', stakeholders: 'BXE, TA, OTA' },
-  { id: 'design', name: 'Design', shortName: 'Design', owner: 'Design leadership', objective: 'Align interview guide taxonomy and reusable standards.', color: '#E45A9E', stakeholders: 'Design, TA, Enablement' },
-  { id: 'enablement', name: 'Enablement Hub', shortName: 'Enablement', owner: 'Enablement / TA', objective: 'Mobilize scalable training and centralized enablement infrastructure.', color: '#F5AF02', stakeholders: 'Enablement, Recruiters, OTA' },
-  { id: 'governance', name: 'Program Governance', shortName: 'Governance', owner: 'CJ / OTA', objective: 'Orchestrate milestones, decisions, dependencies and cross-functional visibility.', color: '#23856D', stakeholders: 'TA, OTA, workstream leads' },
+  { id: 'data-population', name: 'Data and Population', shortName: 'Data', owner: 'TA with CJ orchestration', objective: 'Validate participant and requisition populations before handoff.', color: '#0064D2', stakeholders: 'CJ, Dale, Alec, Annalena, Melodie, TA' },
+  { id: 'leadership', name: 'Leadership Alignment', shortName: 'Leadership', owner: 'TA', objective: 'Establish sponsorship and TA-owned business communications.', color: '#7C3AED', stakeholders: 'TA, CJ, OTA, leadership sponsors' },
+  { id: 'training', name: 'Training and Activation', shortName: 'Activation', owner: 'TA and OTA', objective: 'Launch and monitor training and account activation for validated participants.', color: '#00A8AD', stakeholders: 'Melodie, TA, OTA, CJ' },
+  { id: 'guide-standardization', name: 'Interview Guide Standardization', shortName: 'Guides', owner: 'TA and OTA', objective: 'Align scalable taxonomy and guide reuse principles.', color: '#E45A9E', stakeholders: 'TA, OTA, CJ' },
+  { id: 'enablement', name: 'Enablement Hub', shortName: 'Enablement', owner: 'CJ / OTA', objective: 'Advance guide inventory and discoverability infrastructure.', color: '#F5AF02', stakeholders: 'CJ, Melodie, OTA' },
+  { id: 'governance', name: 'Program Governance', shortName: 'Governance', owner: 'CJ / OTA', objective: 'Orchestrate milestones, ownership, dependencies, measurement and visibility.', color: '#23856D', stakeholders: 'TA, OTA, Shae, workstream leads' },
+  { id: 'bxe', name: 'BXE', shortName: 'BXE', owner: 'Alec / TA', objective: 'Clarify leadership endorsement and expansion direction.', color: '#7C3AED', stakeholders: 'Alec, TA, CJ, OTA' },
+  { id: 'design', name: 'Design', shortName: 'Design', owner: 'TA, individual owner to confirm', objective: 'Close the pilot and align the next-phase execution approach.', color: '#D9468F', stakeholders: 'Design, TA, CJ, OTA' },
+  { id: 'readiness', name: 'Go-live Readiness', shortName: 'Readiness', owner: 'TA and OTA', objective: 'Define evidence-based readiness and coordinate the target launch.', color: '#EA580C', stakeholders: 'TA, OTA, CJ, workstream leads' },
+  { id: 'coverage', name: 'Adoption and Coverage', shortName: 'Coverage', owner: 'TA', objective: 'Monitor verified progressive requisition coverage without inferring results.', color: '#16A34A', stakeholders: 'TA, CJ, OTA, Visier' },
 ]
 
-const task = (input: Partial<Task> & Pick<Task, 'id' | 'title' | 'workstreamId' | 'priority' | 'pmRole' | 'owner' | 'startDate' | 'dueDate'>): Task => ({
-  description: '', partners: '', dateConfidence: 'To be confirmed', status: 'Not verified',
-  definitionOfDone: '', dependencyIds: [], notes: 'Starter task — validate details before execution.',
-  lastUpdated: '2026-12-06', completionDate: null, archived: false, ...input,
+const task = (input: Pick<Task, 'id' | 'title' | 'workstreamId' | 'priority' | 'pmRole' | 'owner' | 'dueDate' | 'dateConfidence' | 'definitionOfDone'> & Partial<Task>): Task => ({
+  description: '',
+  partners: '',
+  startDate: '',
+  status: 'Not verified',
+  dependencyIds: [],
+  notes: '',
+  lastUpdated: '2026-12-09',
+  completionDate: null,
+  archived: false,
+  ...input,
 })
 
 export const tasks: Task[] = [
-  task({ id: 'T-001', title: 'Validate initial interviewer population handoff', description: 'Coordinate validation and handoff of the initial interviewer population to OTA.', workstreamId: 'wave2-julie', priority: 'P0', pmRole: 'Facilitate', owner: 'Julie Cheng / TA', partners: 'CJ / OTA, Analytics', startDate: '2026-12-07', dueDate: '2026-12-14', dateConfidence: 'Agreed target', definitionOfDone: 'Population is validated by the accountable TA owner and handed to OTA with exceptions documented.' }),
-  task({ id: 'T-002', title: 'Mobilize leadership communications', description: 'Coordinate leadership communications planning for Wave 2 activation.', workstreamId: 'wave2-ken', priority: 'P0', pmRole: 'Facilitate', owner: 'TA leadership', partners: 'CJ / OTA, Communications', startDate: '2026-12-14', dueDate: '2026-12-18', dateConfidence: 'Agreed target', dependencyIds: ['T-001'], definitionOfDone: 'TA leadership confirms audience, message, channel and accountable sender.' }),
-  task({ id: 'T-003', title: 'Mobilize training and activation plan', description: 'Prepare the TA-led training and activation execution plan.', workstreamId: 'enablement', priority: 'P0', pmRole: 'Facilitate', owner: 'Enablement / TA', partners: 'CJ / OTA, Recruiter leads', startDate: '2026-12-14', dueDate: '2026-12-18', dateConfidence: 'Agreed target', dependencyIds: ['T-001'], definitionOfDone: 'Training audience, format, facilitator, materials and timing are confirmed.' }),
-  task({ id: 'T-004', title: 'Document measurable go-live readiness criteria', description: 'Convert readiness expectations into measurable evidence for alignment.', workstreamId: 'governance', priority: 'P0', pmRole: 'Own', owner: 'CJ / OTA', partners: 'TA, Enablement, workstream leads', startDate: '2026-12-14', dueDate: '2027-01-06', dateConfidence: 'Proposed', definitionOfDone: 'Criteria, evidence owners and review method are documented for D02.' }),
-  task({ id: 'T-005', title: 'Prepare readiness checkpoint evidence', description: 'Aggregate evidence for the proposed January 8 checkpoint.', workstreamId: 'governance', priority: 'P0', pmRole: 'Own', owner: 'CJ / OTA', partners: 'TA and workstream leads', startDate: '2026-12-28', dueDate: '2027-01-08', dateConfidence: 'Proposed', dependencyIds: ['T-002', 'T-003', 'T-004'], definitionOfDone: 'Evidence and unresolved gaps are visible for an explicit readiness decision.' }),
-  task({ id: 'T-006', title: 'Align interview guide taxonomy principles', description: 'Facilitate naming taxonomy and reusable template principles.', workstreamId: 'design', priority: 'P1', pmRole: 'Facilitate', owner: 'Design / TA', partners: 'Enablement, CJ / OTA', startDate: '2026-12-14', dueDate: '2027-01-08', dateConfidence: 'Proposed', definitionOfDone: 'Decision D03 has documented principles and accountable approval.' }),
-  task({ id: 'T-007', title: 'Frame BXE expansion direction', description: 'Prepare options and dependencies for BXE expansion alignment.', workstreamId: 'bxe', priority: 'P2', pmRole: 'Monitor', owner: 'BXE leadership', partners: 'TA, CJ / OTA', startDate: '2027-01-04', dueDate: '2027-01-15', dateConfidence: 'To be confirmed', definitionOfDone: 'Options, implications and owner recommendation are documented for D05.' }),
-  task({ id: 'T-008', title: 'Define requisition coverage measurement', description: 'Define covered requisition logic without inferring actual coverage.', workstreamId: 'governance', priority: 'P0', pmRole: 'Facilitate', owner: 'TA / Analytics', partners: 'CJ / OTA', startDate: '2026-12-14', dueDate: '2027-01-15', dateConfidence: 'Proposed', definitionOfDone: 'D01 is resolved with numerator, denominator, source and validation owner.' }),
-  task({ id: 'T-009', title: 'Monitor post-launch requisition coverage', description: 'Monitor verified coverage data once the definition and source are approved.', workstreamId: 'wave2-ken', priority: 'P3', pmRole: 'Monitor', owner: 'TA / Analytics', partners: 'CJ / OTA', startDate: '2027-01-11', dueDate: '2027-01-31', dateConfidence: 'Agreed target', dependencyIds: ['T-008'], definitionOfDone: 'Verified coverage is entered separately from task completion and exceptions are documented.' }),
+  task({ id: 'T01', title: 'Coordinate Paradox interviewer data pull', workstreamId: 'data-population', priority: 'P0', pmRole: 'Own', owner: 'CJ', partners: 'Dale', dueDate: '2026-12-11', dateConfidence: 'Proposed', definitionOfDone: 'Six months of historical interviewer activity extracted from Paradox for Ken Schow, Julie Cheng, BXE and Design across applicable regions. Dale performs the technical data extraction.' }),
+  task({ id: 'T02', title: 'Validate in-scope requisition populations', workstreamId: 'data-population', priority: 'P0', pmRole: 'Facilitate', owner: 'TA, individual owner to confirm', partners: 'Alec, Annalena, CJ', dueDate: '2026-12-14', dateConfidence: 'Proposed', definitionOfDone: "Ken and Julie's in-scope requisition populations and organizational exclusions validated by TA. Ken's initial population is 27 requisitions, subject to validation. Julie's population is TBD." }),
+  task({ id: 'T03', title: 'Validate historical interviewer population', workstreamId: 'data-population', priority: 'P0', pmRole: 'Facilitate', owner: 'TA, individual owner to confirm', partners: 'CJ, Melodie', dueDate: '2026-12-14', dateConfidence: 'Proposed', dependencyIds: ['T01'], definitionOfDone: 'Historical interviewer records reviewed for scope, completeness, duplicates and exclusions.' }),
+  task({ id: 'T04', title: 'Coordinate participant handoff to OTA', workstreamId: 'data-population', priority: 'P0', pmRole: 'Own', owner: 'CJ', partners: 'TA, Melodie', dueDate: '2026-12-14', dateConfidence: 'Agreed target', dependencyIds: ['T02', 'T03'], definitionOfDone: 'Validated initial interviewer population delivered to Melodie in an actionable format.' }),
+  task({ id: 'T05', title: 'Confirm leadership communications approach', workstreamId: 'leadership', priority: 'P0', pmRole: 'Facilitate', owner: 'TA, individual owner to confirm', partners: 'Alec, Annalena, CJ, OTA', dueDate: '2026-12-18', dateConfidence: 'Proposed', definitionOfDone: 'Leadership communication approach, sponsorship requirements and delivery ownership established for Ken and Julie.' }),
+  task({ id: 'T06', title: 'Coordinate shadow communications support', workstreamId: 'leadership', priority: 'P1', pmRole: 'Facilitate', owner: 'CJ', partners: 'TA, OTA', dueDate: '2026-12-18', dateConfidence: 'Proposed', definitionOfDone: 'TA confirms whether OTA messaging support is required. If required, support is coordinated without transferring business ownership to OTA.' }),
+  task({ id: 'T07', title: 'Monitor leadership-sponsored communications', workstreamId: 'leadership', priority: 'P0', pmRole: 'Monitor', owner: 'TA, individual owner to confirm', partners: 'CJ, OTA', dueDate: '2026-12-18', dateConfidence: 'Proposed', dependencyIds: ['T05'], definitionOfDone: 'Leadership-sponsored communications are confirmed or outstanding barriers are documented.' }),
+  task({ id: 'T08', title: 'Coordinate training campaign launch', workstreamId: 'training', priority: 'P0', pmRole: 'Facilitate', owner: 'Melodie', partners: 'CJ, TA', dueDate: '2026-12-18', dateConfidence: 'Proposed', dependencyIds: ['T04'], definitionOfDone: 'Initial training campaigns assigned to the validated participant population, coordinated with leadership communications.' }),
+  task({ id: 'T09', title: 'Establish activation dashboard visibility', workstreamId: 'training', priority: 'P1', pmRole: 'Facilitate', owner: 'OTA', partners: 'Melodie, CJ', dueDate: '2026-12-18', dateConfidence: 'Proposed', dependencyIds: ['T04'], definitionOfDone: 'Ken and Julie activation tracking established, including training and account activation.' }),
+  task({ id: 'T10', title: 'Monitor training and activation progress', workstreamId: 'training', priority: 'P1', pmRole: 'Monitor', owner: 'TA and OTA', partners: 'Melodie, CJ', startDate: '2026-12-18', dueDate: '2027-01-08', dateConfidence: 'Proposed', dependencyIds: ['T08', 'T09'], definitionOfDone: 'Readiness progress, outstanding requirements and escalation needs visible before go-live.' }),
+  task({ id: 'T11', title: 'Facilitate interview guide taxonomy alignment', workstreamId: 'guide-standardization', priority: 'P1', pmRole: 'Own', owner: 'CJ', partners: 'TA, OTA', dueDate: '2026-12-18', dateConfidence: 'Proposed', definitionOfDone: 'TA and OTA align on scalable naming conventions, role families, levels and guide reuse principles.' }),
+  task({ id: 'T12', title: 'Advance Enablement Hub guide inventory', workstreamId: 'enablement', priority: 'P1', pmRole: 'Own', owner: 'CJ', partners: 'Melodie', dueDate: '2026-12-18', dateConfidence: 'Proposed', definitionOfDone: 'Initial guide inventory and discoverability framework established, with remaining gaps documented.' }),
+  task({ id: 'T13', title: 'Facilitate definition of 80% req coverage', workstreamId: 'governance', priority: 'P1', pmRole: 'Facilitate', owner: 'TA, individual owner to confirm', partners: 'CJ, OTA', dueDate: '2026-12-18', dateConfidence: 'Proposed', definitionOfDone: 'TA and OTA agree on the definition of a covered requisition, numerator, denominator, reporting methodology and measurement cadence. Visier is the primary operational source for the requisition population.' }),
+  task({ id: 'T14', title: 'Establish go-live readiness criteria', workstreamId: 'readiness', priority: 'P1', pmRole: 'Facilitate', owner: 'TA and OTA', partners: 'CJ', dueDate: '2026-12-18', dateConfidence: 'Proposed', definitionOfDone: 'Measurable leadership, recruiter, interviewer, training, activation and enablement readiness criteria agreed.' }),
+  task({ id: 'T15', title: 'Update Monday.com program governance', workstreamId: 'governance', priority: 'P0', pmRole: 'Own', owner: 'CJ', dueDate: '2026-12-11', dateConfidence: 'Proposed', definitionOfDone: 'Shared milestones, owners, dependencies and risks reflected in Monday.com.' }),
+  task({ id: 'T16', title: 'Validate Wave 2 RASCI and decision rights', workstreamId: 'governance', priority: 'P1', pmRole: 'Own', owner: 'CJ', partners: 'Shae, TA, OTA', dueDate: '2026-12-18', dateConfidence: 'Proposed', definitionOfDone: 'Workstream ownership, decision rights and support responsibilities reviewed with appropriate stakeholders.' }),
+  task({ id: 'T17', title: 'Coordinate BXE leadership readout visibility', workstreamId: 'bxe', priority: 'P1', pmRole: 'Monitor', owner: 'Alec', partners: 'CJ', dueDate: '2026-12-18', dateConfidence: 'Proposed', definitionOfDone: "Timing, approach and outcome of Alec's leadership readout documented, including outstanding expansion decisions." }),
+  task({ id: 'T18', title: 'Confirm BXE expansion direction', workstreamId: 'bxe', priority: 'P1', pmRole: 'Facilitate', owner: 'Alec', partners: 'CJ, OTA', dueDate: '2026-12-18', dateConfidence: 'Proposed', definitionOfDone: 'Leadership endorsement status and next-phase expansion approach confirmed or documented as outstanding.' }),
+  task({ id: 'T19', title: 'Coordinate Design pilot closure', workstreamId: 'design', priority: 'P1', pmRole: 'Facilitate', owner: 'To be confirmed', partners: 'CJ, TA, OTA', dueDate: '2026-12-18', dateConfidence: 'Proposed', definitionOfDone: 'Pilot outcomes, learnings, closure narrative and outstanding decisions documented.' }),
+  task({ id: 'T20', title: 'Facilitate Design B-test alignment', workstreamId: 'design', priority: 'P1', pmRole: 'Facilitate', owner: 'TA, individual owner to confirm', partners: 'CJ, OTA', dueDate: '2026-12-18', dateConfidence: 'Proposed', definitionOfDone: 'Next-phase self-service enablement and recruiter-led execution approach aligned.' }),
+  task({ id: 'T21', title: 'Facilitate go-live readiness checkpoint', workstreamId: 'readiness', priority: 'P0', pmRole: 'Own', owner: 'CJ', partners: 'TA, OTA', dueDate: '2027-01-08', dateConfidence: 'Proposed', dependencyIds: ['T07', 'T10', 'T14'], definitionOfDone: 'Readiness reviewed against agreed criteria, with outstanding risks and launch decisions documented.' }),
+  task({ id: 'T22', title: 'Coordinate Wave 2 go-live', workstreamId: 'readiness', priority: 'P0', pmRole: 'Facilitate', owner: 'TA and OTA', partners: 'CJ', dueDate: '2027-01-11', dateConfidence: 'Agreed target', dependencyIds: ['T21'], definitionOfDone: 'New structured interviewing operating process launched for agreed in-scope requisitions, subject to readiness approval.' }),
+  task({ id: 'T23', title: 'Monitor progressive requisition coverage', workstreamId: 'coverage', priority: 'P1', pmRole: 'Monitor', owner: 'TA', partners: 'CJ, OTA', startDate: '2027-01-11', dueDate: '2027-01-31', dateConfidence: 'Agreed target', dependencyIds: ['T13', 'T22'], definitionOfDone: 'Progress toward 80% in-scope requisition coverage tracked using the agreed definition. Actual coverage remains unknown until verified.' }),
+  task({ id: 'T24', title: 'Capture operating model learnings', workstreamId: 'governance', priority: 'P2', pmRole: 'Own', owner: 'CJ', partners: 'TA, OTA', startDate: '2027-01-11', dueDate: '2027-01-31', dateConfidence: 'Proposed', definitionOfDone: 'Expansion learnings, operating model gaps and recommendations documented to inform future deployment.' }),
 ]
 
 export const milestones: Milestone[] = [
-  { id: 'M01', title: 'Initial interviewer population handoff to OTA', date: '2026-12-14', confidence: 'Agreed target', workstreamIds: ['wave2-julie'], linkedTaskIds: ['T-001'], dependencyIds: [] },
-  { id: 'M02', title: 'Leadership communications & training mobilization', date: '2026-12-14', endDate: '2026-12-18', confidence: 'Agreed target', workstreamIds: ['wave2-ken', 'enablement'], linkedTaskIds: ['T-002', 'T-003'], dependencyIds: ['M01'] },
-  { id: 'M03', title: 'Go-live readiness checkpoint', date: '2027-01-08', confidence: 'Proposed', workstreamIds: ['governance'], linkedTaskIds: ['T-004', 'T-005'], dependencyIds: ['M02'] },
-  { id: 'M04', title: 'Wave 2 go-live', date: '2027-01-11', confidence: 'Agreed target', workstreamIds: ['wave2-ken', 'enablement', 'governance'], linkedTaskIds: ['T-005'], dependencyIds: ['M03'] },
-  { id: 'M05', title: '80% in-scope requisition coverage', date: '2027-01-31', confidence: 'Agreed target', workstreamIds: ['wave2-ken', 'governance'], linkedTaskIds: ['T-008', 'T-009'], dependencyIds: ['M04'], businessOutcome: true, actualValue: null },
+  { id: 'M01', title: 'Initial participant handoff to OTA', date: '2026-12-14', confidence: 'Agreed target', workstreamIds: ['data-population'], linkedTaskIds: ['T04'], dependencyIds: [] },
+  { id: 'M02', title: 'Leadership communications & training mobilization', date: '2026-12-14', endDate: '2026-12-18', confidence: 'Proposed', workstreamIds: ['leadership', 'training'], linkedTaskIds: ['T07', 'T08', 'T09'], dependencyIds: ['M01'] },
+  { id: 'M03', title: 'Go-live readiness checkpoint', date: '2027-01-08', confidence: 'Proposed', workstreamIds: ['readiness'], linkedTaskIds: ['T21'], dependencyIds: ['M02'] },
+  { id: 'M04', title: 'Wave 2 go-live', date: '2027-01-11', confidence: 'Agreed target', workstreamIds: ['readiness'], linkedTaskIds: ['T22'], dependencyIds: ['M03'] },
+  { id: 'M05', title: '80% in-scope requisition coverage', date: '2027-01-31', confidence: 'Agreed target', workstreamIds: ['coverage', 'governance'], linkedTaskIds: ['T23'], dependencyIds: ['M04'], businessOutcome: true, actualValue: null },
 ]
 
+const decision = (input: Pick<Decision, 'id' | 'title' | 'targetDate' | 'linkedTaskIds' | 'owner' | 'downstreamImpact'> & Partial<Decision>): Decision => ({
+  context: 'Decision remains open pending accountable stakeholder alignment.',
+  stakeholders: 'TA, OTA, CJ',
+  status: 'Not verified',
+  dateConfidence: input.targetDate ? 'Proposed' : 'To be confirmed',
+  outcome: '',
+  ...input,
+})
+
 export const decisions: Decision[] = [
-  { id: 'D01', title: 'Define what constitutes a covered requisition for the January 31 coverage target.', context: 'Coverage must be measured independently from PM task completion.', owner: 'TA / Analytics', stakeholders: 'CJ / OTA, Recruiter leadership', targetDate: '2027-01-15', status: 'Open', outcome: '', linkedTaskIds: ['T-008', 'T-009'], downstreamImpact: 'January 31 business outcome measurement.' },
-  { id: 'D02', title: 'Establish measurable January go-live readiness criteria.', context: 'Readiness requires agreed evidence and thresholds.', owner: 'TA leadership', stakeholders: 'CJ / OTA, Enablement, workstream leads', targetDate: '2027-01-06', status: 'Open', outcome: '', linkedTaskIds: ['T-004', 'T-005'], downstreamImpact: 'Proposed readiness checkpoint and target go-live.' },
-  { id: 'D03', title: 'Align on interview guide naming taxonomy and template reuse principles.', context: 'A shared approach is needed before standardization.', owner: 'Design / TA', stakeholders: 'Enablement, CJ / OTA', targetDate: '2027-01-08', status: 'Not verified', outcome: '', linkedTaskIds: ['T-006'], downstreamImpact: 'Interview guide standardization.' },
-  { id: 'D04', title: "Validate Julie Cheng's in-scope requisition population.", context: 'The source population requires accountable validation.', owner: 'Julie Cheng / TA', stakeholders: 'Analytics, CJ / OTA', targetDate: '2026-12-14', status: 'Open', outcome: '', linkedTaskIds: ['T-001'], downstreamImpact: 'Population handoff and training scope.' },
-  { id: 'D05', title: 'Confirm BXE and Design expansion direction.', context: 'Expansion direction remains to be aligned.', owner: 'BXE and Design leadership', stakeholders: 'TA, CJ / OTA', targetDate: '2027-01-15', status: 'Not verified', outcome: '', linkedTaskIds: ['T-006', 'T-007'], downstreamImpact: 'Sustainable expansion planning.' },
+  decision({ id: 'D01', title: 'Define covered requisition', targetDate: '2026-12-18', linkedTaskIds: ['T13'], owner: 'To be confirmed', downstreamImpact: 'January 31 coverage methodology and measurement.' }),
+  decision({ id: 'D02', title: 'Establish go-live readiness criteria', targetDate: '2026-12-18', linkedTaskIds: ['T14'], owner: 'To be confirmed', downstreamImpact: 'Proposed readiness checkpoint and launch decision.' }),
+  decision({ id: 'D03', title: 'Align interview guide taxonomy', targetDate: '2026-12-18', linkedTaskIds: ['T11'], owner: 'To be confirmed', downstreamImpact: 'Scalable guide naming and reuse.' }),
+  decision({ id: 'D04', title: "Validate Julie's requisition population", targetDate: '2026-12-14', linkedTaskIds: ['T02'], owner: 'To be confirmed', downstreamImpact: 'Participant population and training scope.' }),
+  decision({ id: 'D05', title: 'Confirm BXE expansion direction', targetDate: '', linkedTaskIds: ['T18'], owner: 'To be confirmed', downstreamImpact: 'BXE next-phase expansion planning.' }),
+  decision({ id: 'D06', title: 'Confirm Design next-phase approach', targetDate: '', linkedTaskIds: ['T20'], owner: 'To be confirmed', downstreamImpact: 'Design self-service enablement and recruiter-led execution.' }),
+  decision({ id: 'D07', title: 'Confirm individual TA ownership', targetDate: '', linkedTaskIds: ['T02', 'T03', 'T05', 'T13', 'T14'], owner: 'To be confirmed', downstreamImpact: 'Clear accountability across population, communications, measurement and readiness.' }),
 ]
 
 const riskDescriptions = [
-  ['R01', 'Holiday availability may delay training.', 'enablement'],
-  ['R02', 'Interviewer data may require additional validation.', 'wave2-julie'],
-  ['R03', 'Leadership communications may be delayed.', 'wave2-ken'],
+  ['R01', 'Holiday availability may delay training.', 'training'],
+  ['R02', 'Interviewer data may require additional validation.', 'data-population'],
+  ['R03', 'Leadership communications may be delayed.', 'leadership'],
   ['R04', 'Requisition coverage is not yet formally defined.', 'governance'],
-  ['R05', 'Go-live readiness thresholds remain unresolved.', 'governance'],
-  ['R06', 'Interview guide taxonomy alignment may be delayed.', 'design'],
+  ['R05', 'Go-live readiness thresholds remain unresolved.', 'readiness'],
+  ['R06', 'Interview guide taxonomy alignment may be delayed.', 'guide-standardization'],
   ['R07', 'Current activation infrastructure requires centralized OTA support.', 'enablement'],
 ] as const
+
 export const risks: Risk[] = riskDescriptions.map(([id, description, workstreamId], index) => ({
-  id, description, workstreamId, probability: 'Medium', impact: index === 4 ? 'High' : 'Medium',
-  severity: index === 4 ? 'High' : 'Medium', mitigation: 'Planning risk — mitigation owner to validate and update.',
-  owner: 'To be confirmed', targetDate: index < 3 ? '2026-12-18' : '2027-01-08',
-  status: 'Planning risk', linkedIds: [], archived: false,
+  id,
+  description,
+  workstreamId,
+  probability: 'Medium',
+  impact: index === 4 ? 'High' : 'Medium',
+  severity: index === 4 ? 'High' : 'Medium',
+  mitigation: 'Planning risk — mitigation owner to validate and update.',
+  owner: 'To be confirmed',
+  targetDate: index < 3 ? '2026-12-18' : '2027-01-08',
+  status: 'Planning risk',
+  linkedIds: [],
+  archived: false,
 }))
 
 export const initialData: AppData = {
-  version: 1, tasks, milestones, workstreams, decisions, risks,
-  preferences: { selectedWeek: 0, workstreamFilter: 'all' },
+  version: 2,
+  tasks,
+  milestones,
+  workstreams,
+  decisions,
+  risks,
+  preferences: { selectedWeek: currentWeekIndex(), workstreamFilter: 'all' },
 }

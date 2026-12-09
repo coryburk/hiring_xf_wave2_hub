@@ -65,6 +65,7 @@ export interface Decision {
   owner: string
   stakeholders: string
   targetDate: string
+  dateConfidence: DateConfidence
   status: 'Not verified' | 'Open' | 'In review' | 'Resolved' | 'Deferred'
   outcome: string
   linkedTaskIds: string[]
@@ -92,7 +93,7 @@ export interface Preferences {
 }
 
 export interface AppData {
-  version: 1
+  version: 2
   tasks: Task[]
   milestones: Milestone[]
   workstreams: Workstream[]
