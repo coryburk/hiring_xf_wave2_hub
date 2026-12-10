@@ -606,6 +606,7 @@ button.timeline-label { width: 100%; }
 .pill-dependency-satisfied { color: #166534; background: #dcfce7; border-color: #bbf7d0; }
 .pill-explicitly-blocked { color: #b91c1c; background: #fee2e2; border-color: #fecaca; }
 .status-pill-select {
+  appearance: none;
   width: auto;
   min-width: 126px;
   height: 30px;
@@ -615,11 +616,21 @@ button.timeline-label { width: 100%; }
   font-size: 10px;
   font-weight: 800;
   line-height: 1;
+  background-repeat: no-repeat;
+  background-position: right 10px center;
+  background-size: 12px 8px;
 }
 .focus-row .status-pill-select { min-height: 30px; border: 1px solid; border-radius: 999px; padding: 0 28px 0 11px; }
 .status-review-list .status-pill-select { height: 30px; border-radius: 999px; padding: 0 28px 0 11px; font-size: 10px; }
 .weekly-task .status-pill-select { flex: 0 0 auto; }
 .drawer .status-pill-select { width: fit-content; min-width: 150px; min-height: 34px; border-radius: 999px; padding: 0 30px 0 12px; font-weight: 800; }
+.status-pill-select.status-not-verified { color: #7e22ce; background-color: #f3e8ff; border-color: #e9d5ff; background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='8' viewBox='0 0 12 8'%3E%3Cpath d='M1 1.5 6 6.5l5-5' fill='none' stroke='%237e22ce' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E"); }
+.status-pill-select.status-not-started { color: #475569; background-color: #f1f5f9; border-color: #e2e8f0; background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='8' viewBox='0 0 12 8'%3E%3Cpath d='M1 1.5 6 6.5l5-5' fill='none' stroke='%23475569' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E"); }
+.status-pill-select.status-in-progress { color: #1d4ed8; background-color: #dbeafe; border-color: #bfdbfe; background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='8' viewBox='0 0 12 8'%3E%3Cpath d='M1 1.5 6 6.5l5-5' fill='none' stroke='%231d4ed8' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E"); }
+.status-pill-select.status-waiting-on-others { color: #92400e; background-color: #fef3c7; border-color: #fde68a; background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='8' viewBox='0 0 12 8'%3E%3Cpath d='M1 1.5 6 6.5l5-5' fill='none' stroke='%2392400e' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E"); }
+.status-pill-select.status-blocked { color: #b91c1c; background-color: #fee2e2; border-color: #fecaca; background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='8' viewBox='0 0 12 8'%3E%3Cpath d='M1 1.5 6 6.5l5-5' fill='none' stroke='%23b91c1c' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E"); }
+.status-pill-select.status-deferred { color: #4b5563; background-color: #e5e7eb; border-color: #d1d5db; background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='8' viewBox='0 0 12 8'%3E%3Cpath d='M1 1.5 6 6.5l5-5' fill='none' stroke='%234b5563' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E"); }
+.status-pill-select.status-done { color: #166534; background-color: #dcfce7; border-color: #bbf7d0; background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='8' viewBox='0 0 12 8'%3E%3Cpath d='M1 1.5 6 6.5l5-5' fill='none' stroke='%23166534' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E"); }
 .action-state.ready, .ready-note, .dependency-state.ready { color: #0369a1; background: #e0f2fe; border-color: #bae6fd; }
 .dependency-state { display: inline-flex; width: fit-content; border: 1px solid transparent; border-radius: 999px; padding: 4px 7px; font-size: 9px; font-weight: 750; line-height: 1.25; }
 .dependency-state.satisfied { color: #166534; background: #dcfce7; border-color: #bbf7d0; }
