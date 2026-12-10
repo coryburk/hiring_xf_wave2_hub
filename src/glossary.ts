@@ -37,7 +37,7 @@ export const glossary = {
   },
   waitingOthers: {
     term: 'Waiting on others',
-    definition: 'A documented stakeholder dependency or follow-up requires attention.',
+    definition: 'The responsibility is awaiting stakeholder action, input, information or approval. This is separate from an explicit blocker or task prerequisite.',
   },
   own: { term: 'Own', definition: 'The PM is directly responsible for delivering the specified outcome.' },
   facilitate: { term: 'Facilitate', definition: 'The PM enables stakeholder decisions, alignment and execution without automatically assuming operational ownership.' },

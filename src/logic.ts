@@ -6,7 +6,7 @@ export const isOverdue = (task: Task, now = todayIso()) => Boolean(task.dueDate 
 export const hasOutstandingDependency = (task: Task, tasks: Task[]) =>
   task.dependencyIds.some(id => tasks.find(t => t.id === id)?.status !== 'Done')
 export const isWaitingOnOthers = (task: Task, tasks: Task[]) =>
-  hasOutstandingDependency(task, tasks) || Boolean(task.waitingOn?.trim()) || Boolean(task.followUpDate && task.partners.trim())
+  task.status === 'Waiting on others' || hasOutstandingDependency(task, tasks) || Boolean(task.waitingOn?.trim()) || Boolean(task.followUpDate && task.partners.trim())
 
 export function withTaskStatus(task: Task, status: Task['status'], now = todayIso()): Task {
   if (status === 'Done' && task.status !== 'Done') {
@@ -117,7 +117,7 @@ export function milestoneHealth(milestone: Milestone, data: AppData, now = today
 
 export function escapeCsv(value: unknown) {
   const text = String(value ?? '')
-  return `"${text.replaceAll('"', '""')}"`
+  return `"${text.replace(/"/g, '""')}"`
 }
 
 export function tasksToCsv(tasks: Task[], referenceTasks: Task[] = tasks) {

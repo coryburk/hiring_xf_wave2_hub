@@ -17,7 +17,7 @@ const views: { id: ViewId; label: string }[] = [
   { id: 'risks', label: 'Risks & Mitigations' },
   { id: 'workstreams', label: 'Workstreams' },
 ]
-const statuses: TaskStatus[] = ['Not verified', 'Not started', 'In progress', 'Blocked', 'Done', 'Deferred']
+const statuses: TaskStatus[] = ['Not verified', 'Not started', 'In progress', 'Waiting on others', 'Blocked', 'Done', 'Deferred']
 const statusLabel = (value: string) => value === 'Done' ? 'Completed' : value
 
 function cloneInitial(): AppData {
@@ -180,12 +180,13 @@ function StatusPill({ value }: { value: string }) {
     Proposed: glossary.proposed.definition,
     'Ready to act': glossary.readyToAct.definition,
     'Waiting on prerequisite': glossary.waitingPrerequisite.definition,
+    'Waiting on others': glossary.waitingOthers.definition,
   }
-  return <span className={`pill pill-${value.toLowerCase().replaceAll(' ', '-')}`} title={descriptions[value]}><span className="pill-dot" />{statusLabel(value)}</span>
+  return <span className={`pill pill-${value.toLowerCase().replace(/ /g, '-')}`} title={descriptions[value]}><span className="pill-dot" />{statusLabel(value)}</span>
 }
 
 function StatusSelect({ value, onChange, label }: { value: TaskStatus; onChange: (status: TaskStatus) => void; label: string }) {
-  return <select className={`status-pill-select status-${value.toLowerCase().replaceAll(' ', '-')}`} aria-label={label} value={value} onChange={event => onChange(event.target.value as TaskStatus)}>
+  return <select className={`status-pill-select status-${value.toLowerCase().replace(/ /g, '-')}`} aria-label={label} value={value} onChange={event => onChange(event.target.value as TaskStatus)}>
     {statuses.map(status => <option value={status} key={status}>{statusLabel(status)}</option>)}
   </select>
 }
@@ -300,6 +301,11 @@ function ExecutionContext({ task, tasks, openTask }: { task: Task; tasks: Task[]
   if (task.status === 'In progress') {
     if (task.nextAction) lines.push({ label: 'Next action', value: task.nextAction })
     else if (task.notes) lines.push({ label: 'Notes', value: task.notes })
+  } else if (task.status === 'Waiting on others') {
+    if (task.waitingOn) lines.push({ label: 'Waiting on', value: task.waitingOn })
+    if (task.nextAction) lines.push({ label: 'Required action or information', value: task.nextAction })
+    if (task.followUpDate) lines.push({ label: 'Follow-up date', value: formatDate(task.followUpDate) })
+    if (!task.waitingOn && !task.nextAction && task.notes) lines.push({ label: 'Notes', value: task.notes })
   } else if (task.status === 'Blocked') {
     if (task.blockerReason) lines.push({ label: 'Blocker', value: task.blockerReason })
     if (task.waitingOn) lines.push({ label: 'Waiting on', value: task.waitingOn })
@@ -440,8 +446,8 @@ function CommandCenter({ data, setData, openTask, setView, openTaskView, focusTi
   const focusRows = (tasks: Task[], state: 'ready' | 'waiting') => tasks.length ? tasks.map(task => { const prerequisiteTitles = task.dependencyIds.map(id => data.tasks.find(item => item.id === id)).filter((item): item is Task => Boolean(item && item.status !== 'Done')).map(item => item.title); return <div className="focus-row" key={task.id}>
     <input aria-label={`Mark ${task.title} complete`} type="checkbox" checked={task.status === 'Done'} onChange={() => toggle(task.id)}/>
     <span className={`priority ${task.priority}`}>{task.priority}</span>
-    <button className="focus-title" onClick={() => openTask(task)}><b>{task.title}</b><small>{task.id} · Due {formatDate(task.dueDate)} · {task.pmRole} · {task.owner}{prerequisiteTitles.length ? ` · Waiting on: ${prerequisiteTitles.join(', ')}` : task.waitingOn ? ` · Waiting on: ${task.waitingOn}` : ''}</small>{task.status === 'Blocked' && <span className="blocker-context">Blocker: {task.blockerReason || task.waitingOn || task.notes || 'Reason not recorded'}</span>}{task.nextAction && <span className="next-action-context">Next action: {task.nextAction}</span>}</button>
-    <span className={`action-state ${task.status === 'Blocked' ? 'blocked' : state}`}>{task.status === 'Blocked' ? 'PM intervention' : state === 'waiting' ? 'Waiting on prerequisite' : 'Ready to act'}</span>
+    <button className="focus-title" onClick={() => openTask(task)}><b>{task.title}</b><small>{task.id} · Due {formatDate(task.dueDate)} · {task.pmRole} · {task.owner}{prerequisiteTitles.length ? ` · Waiting on: ${prerequisiteTitles.join(', ')}` : task.waitingOn ? ` · Waiting on: ${task.waitingOn}` : ''}{task.followUpDate ? ` · Follow-up ${formatDate(task.followUpDate)}` : ''}</small>{task.status === 'Blocked' && <span className="blocker-context">Blocker: {task.blockerReason || task.waitingOn || task.notes || 'Reason not recorded'}</span>}{task.nextAction && <span className="next-action-context">Next action: {task.nextAction}</span>}{task.status === 'Waiting on others' && !task.nextAction && task.notes && <span className="next-action-context">Context: {task.notes}</span>}</button>
+    <span className={`action-state ${task.status === 'Blocked' ? 'blocked' : state}`}>{task.status === 'Blocked' ? 'PM intervention' : task.status === 'Waiting on others' ? 'Waiting on others' : state === 'waiting' ? 'Waiting on prerequisite' : 'Ready to act'}</span>
     <StatusSelect value={task.status} label={`Status for ${task.id}`} onChange={status => updateStatus(task.id, status)}/>
   </div> }) : <Empty>{state === 'ready' ? 'No responsibilities match the immediate focus rules. Review upcoming milestones.' : 'No stakeholder follow-ups or outstanding prerequisites require near-term attention.'}</Empty>
   return <div className="page-stack">
@@ -461,7 +467,7 @@ function CommandCenter({ data, setData, openTask, setView, openTaskView, focusTi
       <div className="command-primary">
         <Section title="Focus Today" eyebrow={`${ready.length + waiting.length} immediate priorities · ${formatDate(today)}`}>
           <div className="focus-section"><h3>Ready to Act <span>{ready.length}</span><HelpInfo glossaryKey="readyToAct"/></h3><div className="focus-list">{focusRows(ready, 'ready')}</div></div>
-          <div className="focus-section"><h3>Waiting on Dependencies <span>{waiting.length}</span><HelpInfo glossaryKey="waitingPrerequisite"/></h3><div className="focus-list">{focusRows(waiting, 'waiting')}</div></div>
+          <div className="focus-section"><h3>Waiting on Others or Dependencies <span>{waiting.length}</span><HelpInfo glossaryKey="waitingOthers"/></h3><div className="focus-list">{focusRows(waiting, 'waiting')}</div></div>
           {dueDeferralReviews.length > 0 && <div className="focus-section"><h3>Deferral Reviews Due <span>{dueDeferralReviews.length}</span><HelpInfo glossaryKey="deferralReview"/></h3><div className="focus-list">{dueDeferralReviews.map(task => <div className="focus-row deferral-review" key={task.id}><span className="priority P2">D</span><button className="focus-title" onClick={() => openTask(task)}><b>{task.title}</b><small>{task.id} · Review was due {formatDate(task.deferralReviewDate)} · {task.deferralReason || 'No retrospective reason recorded'}</small></button><StatusPill value="Deferred"/><button className="secondary" onClick={() => openTask(task)}>Review deferral</button></div>)}</div></div>}
         </Section>
         <ExecutionProgress data={data} setData={setData} openTask={openTask} openTaskView={openTaskView}/>
@@ -517,7 +523,8 @@ function TimelineTaskMark({ task, tasks, color, position, width, openTask, strat
     <FloatingOverlay anchorRef={anchorRef} open={previewOpen} id={previewId} className="timeline-preview">
       <b>{task.title}</b>
       <small>{task.id} · Accountable owner: {task.owner}</small>
-      <small>Due {formatDate(task.dueDate)} · {statusLabel(task.status)}</small>
+      <small>Due {formatDate(task.dueDate)}</small>
+      <StatusPill value={task.status}/>
       <small>Date confidence: {task.dateConfidence}</small>
       <small>{dependencies.length ? `Depends on: ${dependencies.map(item => `${item.title} (${statusLabel(item.status)})`).join(', ')}` : 'No recorded task dependencies'}</small>
     </FloatingOverlay>
@@ -619,7 +626,7 @@ function Timeline({ data, setData, openTask, targetId }: { data: AppData; setDat
               {isExpanded && tasks.map(task => {
                 const dependencies = task.dependencyIds.map(id => data.tasks.find(item => item.id === id)).filter((item): item is Task => Boolean(item))
                 return <div className="timeline-row timeline-task-row" key={task.id}>
-                  <button className="timeline-label task-label" onClick={() => openTask(task)}><span><b>{task.title}</b><small>{task.id} · {task.owner} · {statusLabel(task.status)}</small>{dependencies.length > 0 && <em>Depends on {dependencies.map(item => item.title).join(', ')}</em>}</span></button>
+                  <button className="timeline-label task-label" onClick={() => openTask(task)}><span><b>{task.title}</b><small>{task.id} · {task.owner}</small><StatusPill value={task.status}/>{dependencies.length > 0 && <em>Depends on {dependencies.map(item => item.title).join(', ')}</em>}</span></button>
                   <div className="timeline-track">{weekGrid}{todayInRange && <i className="timeline-today-line" style={{ left: `${todayPosition}%` }}/>}<TimelineTaskMark task={task} tasks={data.tasks} color={workstream.color} position={position(task.startDate || task.dueDate)} width={Math.max(1.8, position(task.dueDate) - position(task.startDate || task.dueDate))} openTask={openTask}/></div>
                 </div>
               })}
@@ -668,7 +675,7 @@ function Weekly({ data, setData, openTask }: { data: AppData; setData: React.Dis
   })
   const group = (title: string, source: Task[], context: string) => {
     const filtered = source.filter(matchesFilter)
-    return <div className="weekly-group"><div className="group-title"><h3>{title}</h3><span>{filtered.length}</span></div>{filtered.length ? filtered.map(task => { const outstanding = task.dependencyIds.map(id => data.tasks.find(item => item.id === id)).filter((item): item is Task => Boolean(item && item.status !== 'Done')); return <div className="weekly-task" key={task.id}><input aria-label={`Mark ${task.title} complete`} type="checkbox" checked={task.status === 'Done'} onChange={() => toggle(task)} /><button onClick={() => openTask(task)}><span className={`priority ${task.priority}`}>{task.priority}</span><span className="task-main"><b>{task.title}</b><small>{task.id} · {context} · Due {formatDate(task.dueDate)} · {task.pmRole}{outstanding.length ? ` · Waiting on ${outstanding.map(item => item.title).join(', ')}` : ''}</small></span><StatusPill value={task.status} /></button></div> }) : <Empty>No responsibilities match this section and filter.</Empty>}</div>
+    return <div className="weekly-group"><div className="group-title"><h3>{title}</h3><span>{filtered.length}</span></div>{filtered.length ? filtered.map(task => { const outstanding = task.dependencyIds.map(id => data.tasks.find(item => item.id === id)).filter((item): item is Task => Boolean(item && item.status !== 'Done')); return <div className="weekly-task" key={task.id}><input aria-label={`Mark ${task.title} completed`} type="checkbox" checked={task.status === 'Done'} onChange={() => toggle(task)} /><button onClick={() => openTask(task)}><span className={`priority ${task.priority}`}>{task.priority}</span><span className="task-main"><b>{task.title}</b><small>{task.id} · {context} · Due {formatDate(task.dueDate)} · {task.pmRole}{outstanding.length ? ` · Waiting on ${outstanding.map(item => item.title).join(', ')}` : ''}</small></span></button><StatusSelect value={task.status} label={`Status for ${task.id}`} onChange={status => setStatus(task.id, status)}/></div> }) : <Empty>No responsibilities match this section and filter.</Empty>}</div>
   }
   const initialTasks = data.tasks.filter(task => /^T(0[1-9]|1\d|2[0-4])$/.test(task.id))
   const reviewedCount = initialTasks.filter(task => task.status !== 'Not verified').length

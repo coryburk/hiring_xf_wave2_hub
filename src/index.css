@@ -599,7 +599,9 @@ button.timeline-label { width: 100%; }
 .pill-blocked, .status-blocked { color: #b91c1c; background: #fee2e2; border-color: #fecaca; }
 .pill-deferred, .status-deferred { color: #4b5563; background: #e5e7eb; border-color: #d1d5db; }
 .pill-done, .status-done { color: #166534; background: #dcfce7; border-color: #bbf7d0; }
-.pill-waiting-on-others, .pill-waiting-on-prerequisite { color: #92400e; background: #fef3c7; border-color: #fde68a; }
+.pill-waiting-on-others, .pill-waiting-on-prerequisite, .status-waiting-on-others { color: #92400e; background: #fef3c7; border-color: #fde68a; }
+.pill-waiting-on-others .pill-dot, .pill-waiting-on-prerequisite .pill-dot { background: #d98b00; }
+.pill-not-started .pill-dot, .pill-deferred .pill-dot { background: #64748b; }
 .pill-ready-to-act { color: #0369a1; background: #e0f2fe; border-color: #bae6fd; }
 .pill-dependency-satisfied { color: #166534; background: #dcfce7; border-color: #bbf7d0; }
 .pill-explicitly-blocked { color: #b91c1c; background: #fee2e2; border-color: #fecaca; }
@@ -616,6 +618,7 @@ button.timeline-label { width: 100%; }
 }
 .focus-row .status-pill-select { min-height: 30px; border: 1px solid; border-radius: 999px; padding: 0 28px 0 11px; }
 .status-review-list .status-pill-select { height: 30px; border-radius: 999px; padding: 0 28px 0 11px; font-size: 10px; }
+.weekly-task .status-pill-select { flex: 0 0 auto; }
 .drawer .status-pill-select { width: fit-content; min-width: 150px; min-height: 34px; border-radius: 999px; padding: 0 30px 0 12px; font-weight: 800; }
 .action-state.ready, .ready-note, .dependency-state.ready { color: #0369a1; background: #e0f2fe; border-color: #bae6fd; }
 .dependency-state { display: inline-flex; width: fit-content; border: 1px solid transparent; border-radius: 999px; padding: 4px 7px; font-size: 9px; font-weight: 750; line-height: 1.25; }

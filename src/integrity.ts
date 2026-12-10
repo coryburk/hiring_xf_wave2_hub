@@ -10,7 +10,7 @@ export interface IntegrityIssue {
   recordId?: string
 }
 
-const taskStatuses: TaskStatus[] = ['Not verified', 'Not started', 'In progress', 'Blocked', 'Done', 'Deferred']
+const taskStatuses: TaskStatus[] = ['Not verified', 'Not started', 'In progress', 'Waiting on others', 'Blocked', 'Done', 'Deferred']
 const decisionStatuses = ['Not verified', 'Open', 'In review', 'Resolved', 'Deferred']
 const riskStatuses = ['Not verified', 'Planning risk', 'Active issue', 'Monitoring', 'Resolved']
 const dateFields = ['startDate', 'dueDate', 'completionDate', 'followUpDate', 'confirmedCommitmentDate', 'deferredAt', 'deferralReviewDate', 'revisedDueDate'] as const

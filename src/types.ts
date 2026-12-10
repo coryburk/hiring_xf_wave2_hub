@@ -7,7 +7,7 @@ export type ViewId =
   | 'risks'
   | 'workstreams'
 
-export type TaskStatus = 'Not verified' | 'Not started' | 'In progress' | 'Blocked' | 'Done' | 'Deferred'
+export type TaskStatus = 'Not verified' | 'Not started' | 'In progress' | 'Waiting on others' | 'Blocked' | 'Done' | 'Deferred'
 export type Priority = 'P0' | 'P1' | 'P2' | 'P3'
 export type PMRole = 'Own' | 'Facilitate' | 'Monitor'
 export type DateConfidence = 'Agreed target' | 'Proposed' | 'To be confirmed'
