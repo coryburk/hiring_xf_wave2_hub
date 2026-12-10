@@ -1,4 +1,5 @@
-import { useEffect, useId, useMemo, useRef, useState } from 'react'
+import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { createPortal } from 'react-dom'
 import { currentWeekIndex, initialData, weeks } from './data'
 import { glossary, type GlossaryKey } from './glossary'
 import { coveragePercentage, downstreamTasks, formatDate, hasOutstandingDependency, isOverdue, isWaitingOnOthers, metrics, milestoneHealth, milestoneHealthDetails, tasksToCsv, todayIso, toggleTaskCompletion, withTaskStatus, wouldCreateDependencyCycle } from './logic'
@@ -193,9 +194,47 @@ function Empty({ children }: { children: React.ReactNode }) {
   return <div className="empty">{children}</div>
 }
 
+function FloatingOverlay({ anchorRef, open, id, className, children }: { anchorRef: React.RefObject<HTMLElement | null>; open: boolean; id: string; className: string; children: React.ReactNode }) {
+  const overlayRef = useRef<HTMLSpanElement>(null)
+  const [position, setPosition] = useState({ left: -1000, top: -1000, width: 320, placement: 'bottom' })
+  useLayoutEffect(() => {
+    if (!open) return
+    let frame = 0
+    const update = () => {
+      const anchor = anchorRef.current
+      if (!anchor) return
+      const edge = 12
+      const gap = 8
+      const width = Math.min(340, Math.max(0, window.innerWidth - edge * 2))
+      const rect = anchor.getBoundingClientRect()
+      const height = overlayRef.current?.offsetHeight ?? 120
+      const below = window.innerHeight - rect.bottom - edge
+      const above = rect.top - edge
+      const placement = below >= height + gap || below >= above ? 'bottom' : 'top'
+      const desiredTop = placement === 'bottom' ? rect.bottom + gap : rect.top - height - gap
+      const top = Math.max(edge, Math.min(desiredTop, window.innerHeight - height - edge))
+      const desiredLeft = rect.left + rect.width / 2 - width / 2
+      const left = Math.max(edge, Math.min(desiredLeft, window.innerWidth - width - edge))
+      setPosition({ left, top, width, placement })
+    }
+    update()
+    frame = window.requestAnimationFrame(update)
+    window.addEventListener('resize', update)
+    window.addEventListener('scroll', update, true)
+    return () => {
+      window.cancelAnimationFrame(frame)
+      window.removeEventListener('resize', update)
+      window.removeEventListener('scroll', update, true)
+    }
+  }, [anchorRef, open])
+  if (!open) return null
+  return createPortal(<span ref={overlayRef} className={`floating-overlay ${className}`} id={id} role="tooltip" data-placement={position.placement} style={{ left: position.left, top: position.top, width: position.width }}>{children}</span>, document.body)
+}
+
 function HelpInfo({ glossaryKey, label }: { glossaryKey: GlossaryKey; label?: string }) {
   const [open, setOpen] = useState(false)
   const id = useId()
+  const anchorRef = useRef<HTMLButtonElement>(null)
   const item = glossary[glossaryKey]
   useEffect(() => {
     if (!open) return
@@ -204,8 +243,8 @@ function HelpInfo({ glossaryKey, label }: { glossaryKey: GlossaryKey; label?: st
     return () => window.removeEventListener('keydown', dismiss)
   }, [open])
   return <span className="help-info" onMouseEnter={() => setOpen(true)} onMouseLeave={() => setOpen(false)}>
-    <button type="button" aria-label={label ?? `About ${item.term}`} aria-expanded={open} aria-describedby={open ? id : undefined} onClick={() => setOpen(value => !value)} onFocus={() => setOpen(true)}>i</button>
-    {open && <span className="help-popover" id={id} role="tooltip"><b>{item.term}</b>{item.definition}</span>}
+    <button ref={anchorRef} type="button" aria-label={label ?? `About ${item.term}`} aria-expanded={open} aria-describedby={open ? id : undefined} onClick={() => setOpen(true)} onFocus={() => setOpen(true)} onBlur={() => setOpen(false)}>i</button>
+    <FloatingOverlay anchorRef={anchorRef} open={open} id={id} className="help-popover"><b>{item.term}</b>{item.definition}</FloatingOverlay>
   </span>
 }
 
@@ -214,11 +253,20 @@ function PageHeader({ eyebrow, title, purpose, action }: { eyebrow: string; titl
 }
 
 function DependencyLink({ task, openTask, state }: { task: Task; openTask: (task: Task) => void; state?: 'outstanding' | 'satisfied' }) {
-  return <span className="dependency-link-wrap">
-    <button className={`dependency-link ${state ?? ''}`} onClick={() => openTask(task)} aria-label={`Open prerequisite ${task.title}`}>
+  const [previewOpen, setPreviewOpen] = useState(false)
+  const previewId = useId()
+  const anchorRef = useRef<HTMLButtonElement>(null)
+  useEffect(() => {
+    if (!previewOpen) return
+    const dismiss = (event: KeyboardEvent) => { if (event.key === 'Escape') setPreviewOpen(false) }
+    window.addEventListener('keydown', dismiss)
+    return () => window.removeEventListener('keydown', dismiss)
+  }, [previewOpen])
+  return <span className="dependency-link-wrap" onMouseEnter={() => setPreviewOpen(true)} onMouseLeave={() => setPreviewOpen(false)}>
+    <button ref={anchorRef} className={`dependency-link ${state ?? ''}`} onClick={() => openTask(task)} onFocus={() => setPreviewOpen(true)} onBlur={() => setPreviewOpen(false)} aria-label={`Open prerequisite ${task.title}`} aria-describedby={previewOpen ? previewId : undefined}>
       <span>{task.title}</span><small>{task.id}{state ? ` · ${state}` : ''}</small>
     </button>
-    <span className="dependency-preview" role="tooltip"><b>{task.title}</b><small>{task.id} · {task.owner}</small><small>{task.pmRole} · Due {formatDate(task.dueDate)}</small><small>{task.status} · {task.dateConfidence}</small>{task.nextAction && <small>Next: {task.nextAction}</small>}</span>
+    <FloatingOverlay anchorRef={anchorRef} open={previewOpen} id={previewId} className="dependency-preview"><b>{task.title}</b><small>{task.id} · {task.owner}</small><small>{task.pmRole} · Due {formatDate(task.dueDate)}</small><small>{task.status} · {task.dateConfidence}</small>{task.nextAction && <small>Next: {task.nextAction}</small>}</FloatingOverlay>
   </span>
 }
 
@@ -389,8 +437,8 @@ function CommandCenter({ data, setData, openTask, setView, openTaskView }: { dat
       <Kpi tone="blue" label="Next Critical Milestone" helpKey="milestoneHealth" value={nextMilestone ? formatDate(nextMilestone.date).replace(', 2026', '').replace(', 2027', '') : 'None'} detail={`${nextMilestone?.title ?? 'No upcoming milestone'} · ${nextMilestone ? milestoneHealth(nextMilestone, data) : ''}`} onClick={() => setView('timeline')}/>
       <Kpi tone="green" label="Target Go-live" helpKey="goLive" value="Jan 11" detail={`2027 · readiness dependent · ${readiness ? milestoneHealth(readiness, data) : 'Not verified'}`} onClick={() => setView('timeline')}/>
     </div>
-    <Section title="Master Timeline" eyebrow="Major milestones" action={<button className="link-button" onClick={() => setView('timeline')}>View roadmap →</button>}>
-      <div className="milestone-strip">{data.milestones.map((item, i) => <button className="milestone-item" key={item.id} onClick={() => setView('timeline')}><span className="milestone-node">{i + 1}</span><span><b>{formatDate(item.date).replace(', 2026', '').replace(', 2027', '')}</b><small>{item.title}</small><Confidence value={item.confidence} /></span></button>)}</div>
+    <Section title="Master Timeline" eyebrow="Milestone sequence · not a proportional date scale" action={<button className="link-button" onClick={() => setView('timeline')}>View proportional roadmap →</button>}>
+      <div className="milestone-sequence-wrap"><div className="milestone-sequence">{data.milestones.map((item, index) => <button className="milestone-step" key={item.id} onClick={() => setView('timeline')}><span className="milestone-date">{formatDate(item.date)}{item.endDate ? <><i>to</i>{formatDate(item.endDate)}</> : null}</span><span className="milestone-track"><span className="milestone-node">{index + 1}</span></span><span className="milestone-copy"><b>{item.title}</b><Confidence value={item.confidence}/></span></button>)}</div></div>
     </Section>
     <div className="command-layout">
       <div className="command-primary">
@@ -437,7 +485,7 @@ function Timeline({ data, setData, openTask }: { data: AppData; setData: React.D
   const left = (date: string) => Math.max(0, Math.min(100, ((new Date(date).getTime() - new Date('2026-12-07').getTime()) / (55 * 86400000)) * 100))
   return <div className="page-stack">
     <PageHeader eyebrow="Dec 7, 2026 – Jan 31, 2027" title="Master Timeline" purpose="Understand milestone sequencing, parallel workstreams and dependencies." action={<div className="legend"><span><i className="dot agreed"/>Agreed target</span><span><i className="dot proposed"/>Proposed</span><span><i className="deadline-symbol"/>Deadline only</span><span><i className="dot dependency"/>Dependency</span></div>}/>
-    <Section title="Workstream roadmap" eyebrow="8 weekly periods" action={<label className="inline-filter">Workstream<select value={workstreamFilter} onChange={event => setWorkstreamFilter(event.target.value)}><option value="all">All workstreams</option>{data.workstreams.map(item => <option value={item.id} key={item.id}>{item.name}</option>)}</select></label>}>
+    <Section title="Proportional date-scale roadmap" eyebrow="8 weekly periods · positions reflect recorded dates" action={<label className="inline-filter">Workstream<select value={workstreamFilter} onChange={event => setWorkstreamFilter(event.target.value)}><option value="all">All workstreams</option>{data.workstreams.map(item => <option value={item.id} key={item.id}>{item.name}</option>)}</select></label>}>
       <div className="roadmap-wrap"><div className="roadmap">
         <div className="roadmap-head"><div>Workstream</div>{weeks.map(w => <div key={w.label}>{w.label}</div>)}</div>
         {lanes.map(lane => <div className="roadmap-row" style={{ minHeight: `${Math.max(70, lane.tasks.length * 18 + 24)}px` }} key={lane.id}><div className="lane-label"><i style={{ background: lane.color }}/><span><b>{lane.name}</b><small>{lane.owner}</small></span></div><div className="lane-track">
