@@ -44,7 +44,7 @@ function migratePhase3(raw: Record<string, unknown>): Record<string, unknown> {
   return { ...raw, version: 3, tasks: tasks.map(normalizePhase3Task) }
 }
 
-function migratePhase4(raw: Record<string, unknown>): AppData {
+export function migratePhase4(raw: Record<string, unknown>): AppData {
   const seed = cloneInitial()
   const tasks = Array.isArray(raw.tasks) ? (raw.tasks as Task[]).map(normalizePhase3Task) : seed.tasks
   const milestones = Array.isArray(raw.milestones) ? (raw.milestones as AppData['milestones']).map(milestone => ({
@@ -321,6 +321,7 @@ function CommandCenter({ data, setData, openTask, setView, openTaskView }: { dat
     )).sort((a, b) => (a.followUpDate || a.dueDate).localeCompare(b.followUpDate || b.dueDate))
   const upcomingCriticalTasks = data.tasks.filter(task => !task.archived && !['Done', 'Deferred'].includes(task.status) && task.priority === 'P0' && task.dueDate > nearTermEnd).sort((a, b) => a.dueDate.localeCompare(b.dueDate))
   const upcomingCriticalMilestones = data.milestones.filter(milestone => milestone.date > nearTermEnd).sort((a, b) => a.date.localeCompare(b.date))
+  const upcomingFollowUps = data.tasks.filter(task => !task.archived && !['Done', 'Deferred'].includes(task.status) && task.followUpDate && task.followUpDate >= today).sort((a, b) => a.followUpDate.localeCompare(b.followUpDate)).slice(0, 5)
   const dueDeferralReviews = data.tasks.filter(task => !task.archived && task.status === 'Deferred' && task.deferralReviewDate && task.deferralReviewDate <= today)
   const openDecisions = data.decisions.filter(decision => !['Resolved', 'Deferred'].includes(decision.status)).slice(0, 4)
   const unresolvedRisks = data.risks.filter(risk => !risk.archived && risk.status !== 'Resolved' && ['High', 'Critical'].includes(risk.severity))
@@ -352,18 +353,30 @@ function CommandCenter({ data, setData, openTask, setView, openTaskView }: { dat
     <Section title="Master Timeline" eyebrow="Major milestones" action={<button className="link-button" onClick={() => setView('timeline')}>View roadmap →</button>}>
       <div className="milestone-strip">{data.milestones.map((item, i) => <button className="milestone-item" key={item.id} onClick={() => setView('timeline')}><span className="milestone-node">{i + 1}</span><span><b>{formatDate(item.date).replace(', 2026', '').replace(', 2027', '')}</b><small>{item.title}</small><Confidence value={item.confidence} /></span></button>)}</div>
     </Section>
-    <div className="dashboard-grid">
-      <Section title="Focus Today" eyebrow={`${ready.length + waiting.length} immediate priorities · ${formatDate(today)}`} className="span-2">
-        <div className="focus-section"><h3>Ready to Act <span>{ready.length}</span><HelpInfo glossaryKey="readyToAct"/></h3><div className="focus-list">{focusRows(ready, 'ready')}</div></div>
-        <div className="focus-section"><h3>Waiting on Dependencies <span>{waiting.length}</span><HelpInfo glossaryKey="waitingPrerequisite"/></h3><div className="focus-list">{focusRows(waiting, 'waiting')}</div></div>
-        {dueDeferralReviews.length > 0 && <div className="focus-section"><h3>Deferral Reviews Due <span>{dueDeferralReviews.length}</span><HelpInfo glossaryKey="deferralReview"/></h3><div className="focus-list">{dueDeferralReviews.map(task => <div className="focus-row deferral-review" key={task.id}><span className="priority P2">D</span><button className="focus-title" onClick={() => openTask(task)}><b>{task.title}</b><small>{task.id} · Review was due {formatDate(task.deferralReviewDate)} · {task.deferralReason || 'No retrospective reason recorded'}</small></button><StatusPill value="Deferred"/><button className="secondary" onClick={() => openTask(task)}>Review deferral</button></div>)}</div></div>}
-        <details className="focus-section" open={data.preferences.upcomingCriticalExpanded} onToggle={event => { const open = event.currentTarget.open; setData(current => ({ ...current, preferences: { ...current.preferences, upcomingCriticalExpanded: open } })) }}><summary><h3>Upcoming Critical Path <span>{upcomingCriticalTasks.length + upcomingCriticalMilestones.length}</span><HelpInfo glossaryKey="criticalPath"/></h3></summary><div className="upcoming-critical">{upcomingCriticalTasks.map(task => <button key={task.id} onClick={() => openTask(task)}><span className={`priority ${task.priority}`}>{task.priority}</span><span><b>{task.title}</b><small>{task.id} · {formatDate(task.dueDate)} · {task.pmRole} · {task.owner}</small></span><StatusPill value={task.status}/></button>)}{upcomingCriticalMilestones.map(milestone => <button key={milestone.id} onClick={() => setView('timeline')}><span className="id-badge">{milestone.id}</span><span><b>{milestone.title}</b><small>{formatDate(milestone.date)} · {milestone.confidence}</small></span><StatusPill value={milestoneHealth(milestone, data)}/></button>)}</div></details>
-      </Section>
-      <div className="span-2"><ExecutionProgress data={data} setData={setData} openTask={openTask} openTaskView={openTaskView}/></div>
-      <Section title="Decisions Requiring Alignment" eyebrow="Open register" action={<button className="link-button" onClick={() => setView('decisions')}>View all</button>}>
-        <div className="compact-list">{openDecisions.map(decision => <div key={decision.id}><span className="id-badge">{decision.id}</span><b>{decision.title}</b><small>{decision.owner} · {formatDate(decision.targetDate)}</small></div>)}</div>
-      </Section>
-      <Section title="Weekly Progress" eyebrow="Reviewed completion by week" className="span-2">
+    <div className="command-layout">
+      <div className="command-primary">
+        <Section title="Focus Today" eyebrow={`${ready.length + waiting.length} immediate priorities · ${formatDate(today)}`}>
+          <div className="focus-section"><h3>Ready to Act <span>{ready.length}</span><HelpInfo glossaryKey="readyToAct"/></h3><div className="focus-list">{focusRows(ready, 'ready')}</div></div>
+          <div className="focus-section"><h3>Waiting on Dependencies <span>{waiting.length}</span><HelpInfo glossaryKey="waitingPrerequisite"/></h3><div className="focus-list">{focusRows(waiting, 'waiting')}</div></div>
+          {dueDeferralReviews.length > 0 && <div className="focus-section"><h3>Deferral Reviews Due <span>{dueDeferralReviews.length}</span><HelpInfo glossaryKey="deferralReview"/></h3><div className="focus-list">{dueDeferralReviews.map(task => <div className="focus-row deferral-review" key={task.id}><span className="priority P2">D</span><button className="focus-title" onClick={() => openTask(task)}><b>{task.title}</b><small>{task.id} · Review was due {formatDate(task.deferralReviewDate)} · {task.deferralReason || 'No retrospective reason recorded'}</small></button><StatusPill value="Deferred"/><button className="secondary" onClick={() => openTask(task)}>Review deferral</button></div>)}</div></div>}
+        </Section>
+        <ExecutionProgress data={data} setData={setData} openTask={openTask} openTaskView={openTaskView}/>
+      </div>
+      <aside className="command-secondary">
+        <Section title="Decisions Requiring Alignment" eyebrow="Open register" action={<button className="link-button" onClick={() => setView('decisions')}>View all</button>}>
+          {openDecisions.length ? <div className="compact-list">{openDecisions.map(decision => <div key={decision.id}><span className="id-badge">{decision.id}</span><b>{decision.title}</b><small>{decision.owner} · {formatDate(decision.targetDate)}</small></div>)}</div> : <Empty>No open decisions require alignment.</Empty>}
+        </Section>
+        <Section title="Risks & Blockers" eyebrow="High priority" action={<button className="link-button" onClick={() => setView('risks')}>View all</button>}>
+          {unresolvedRisks.length ? <div className="compact-list">{unresolvedRisks.map(risk => <div key={risk.id}><span className="id-badge risk">{risk.id}</span><b>{risk.description}</b><small>{risk.owner} · {risk.status}</small></div>)}</div> : <Empty>No explicit high-priority blockers recorded. Outstanding prerequisites may still exist.</Empty>}
+        </Section>
+        <Section title="Upcoming Critical Path" eyebrow={`${upcomingCriticalTasks.length + upcomingCriticalMilestones.length} future priorities`} helpKey="criticalPath">
+          <details open={data.preferences.upcomingCriticalExpanded} onToggle={event => { const open = event.currentTarget.open; setData(current => ({ ...current, preferences: { ...current.preferences, upcomingCriticalExpanded: open } })) }}><summary className="compact-summary">{data.preferences.upcomingCriticalExpanded ? 'Hide future P0 work' : 'Show future P0 work'}</summary><div className="upcoming-critical">{upcomingCriticalTasks.map(task => <button key={task.id} onClick={() => openTask(task)}><span className={`priority ${task.priority}`}>{task.priority}</span><span><b>{task.title}</b><small>{task.id} · {formatDate(task.dueDate)} · {task.pmRole}</small></span><StatusPill value={task.status}/></button>)}{upcomingCriticalMilestones.map(milestone => <button key={milestone.id} onClick={() => setView('timeline')}><span className="id-badge">{milestone.id}</span><span><b>{milestone.title}</b><small>{formatDate(milestone.date)} · {milestone.confidence}</small></span><StatusPill value={milestoneHealth(milestone, data)}/></button>)}</div></details>
+        </Section>
+        {upcomingFollowUps.length > 0 && <Section title="Upcoming Stakeholder Follow-ups" eyebrow={`${upcomingFollowUps.length} scheduled`} helpKey="waitingOthers"><div className="compact-list">{upcomingFollowUps.map(task => <div key={task.id}><span className="id-badge">{task.id}</span><button className="title-link" onClick={() => openTask(task)}>{task.title}</button><small>{formatDate(task.followUpDate)} · {task.waitingOn || task.owner}</small></div>)}</div></Section>}
+      </aside>
+    </div>
+    <div className="dashboard-grid command-lower">
+      <Section title="Weekly Progress" eyebrow="Reviewed completion by week" className="full">
         <div className="week-bars">{weeks.map(week => {
           const due = data.tasks.filter(task => task.dueDate >= week.start && task.dueDate <= week.end && !task.archived)
           const reviewed = due.filter(task => task.status !== 'Not verified')
@@ -372,11 +385,8 @@ function CommandCenter({ data, setData, openTask, setView, openTaskView }: { dat
           return <div key={week.label}><span>{week.label}</span><div className="bar"><i style={{ width: `${pct}%` }} /></div><small>{reviewed.length ? `${pct}%` : 'Unverified'}</small></div>
         })}</div>
       </Section>
-      <Section title="Risks & Blockers" eyebrow="High priority">
-        {unresolvedRisks.length ? <div className="compact-list">{unresolvedRisks.map(risk => <div key={risk.id}><span className="id-badge risk">{risk.id}</span><b>{risk.description}</b><small>{risk.owner} · {risk.status}</small></div>)}</div> : <Empty>No unresolved high-priority risks.</Empty>}
-      </Section>
       <Section title="Upcoming Milestones" eyebrow="Health is derived" className="full">
-        <div className="milestone-table">{data.milestones.map(item => <div key={item.id}><div className="date-box"><b>{new Date(`${item.date}T12:00:00`).toLocaleDateString('en-US', { month: 'short' })}</b><strong>{new Date(`${item.date}T12:00:00`).getDate()}</strong></div><span className="task-main"><b>{item.title}</b><small>{item.dependencyIds.length ? `Depends on ${item.dependencyIds.join(', ')}` : 'No milestone dependency'}</small></span><Confidence value={item.confidence} /><StatusPill value={milestoneHealth(item, data)} /></div>)}</div>
+        <div className="milestone-table">{data.milestones.map(item => <div key={item.id}><div className="date-box"><b>{new Date(`${item.date}T12:00:00`).toLocaleDateString('en-US', { month: 'short' })}</b><strong>{new Date(`${item.date}T12:00:00`).getDate()}</strong></div><span className="task-main"><b>{item.title}</b><small>{item.dependencyIds.length ? `Depends on ${item.dependencyIds.map(id => data.milestones.find(milestone => milestone.id === id)?.title ?? id).join(', ')}` : 'No milestone dependency'}</small></span><Confidence value={item.confidence} /><StatusPill value={milestoneHealth(item, data)} /></div>)}</div>
       </Section>
     </div>
   </div>
