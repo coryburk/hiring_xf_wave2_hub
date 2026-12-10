@@ -18,6 +18,7 @@ const views: { id: ViewId; label: string }[] = [
   { id: 'workstreams', label: 'Workstreams' },
 ]
 const statuses: TaskStatus[] = ['Not verified', 'Not started', 'In progress', 'Blocked', 'Done', 'Deferred']
+const statusLabel = (value: string) => value === 'Done' ? 'Completed' : value
 
 function cloneInitial(): AppData {
   return JSON.parse(JSON.stringify(initialData)) as AppData
@@ -122,7 +123,11 @@ function loadData(): { data: AppData; persistent: boolean; message?: string } {
     localStorage.setItem(probe, '1')
     localStorage.removeItem(probe)
     const saved = localStorage.getItem(STORAGE_KEY)
-    if (!saved) return { data: cloneInitial(), persistent: true }
+    if (!saved) return {
+      data: cloneInitial(),
+      persistent: true,
+      message: 'No saved workspace was found for this browser origin. Default production records were initialized locally. If the preview origin changed, return to the prior origin to export a JSON backup, or restore an existing JSON backup from Data Management.',
+    }
     const parsed = JSON.parse(saved) as Record<string, unknown>
     if (!Array.isArray(parsed.tasks)) throw new Error('Unsupported backup')
     if (parsed.version === 1) {
@@ -176,7 +181,13 @@ function StatusPill({ value }: { value: string }) {
     'Ready to act': glossary.readyToAct.definition,
     'Waiting on prerequisite': glossary.waitingPrerequisite.definition,
   }
-  return <span className={`pill pill-${value.toLowerCase().replaceAll(' ', '-')}`} title={descriptions[value]}><span className="pill-dot" />{value}</span>
+  return <span className={`pill pill-${value.toLowerCase().replaceAll(' ', '-')}`} title={descriptions[value]}><span className="pill-dot" />{statusLabel(value)}</span>
+}
+
+function StatusSelect({ value, onChange, label }: { value: TaskStatus; onChange: (status: TaskStatus) => void; label: string }) {
+  return <select className={`status-pill-select status-${value.toLowerCase().replaceAll(' ', '-')}`} aria-label={label} value={value} onChange={event => onChange(event.target.value as TaskStatus)}>
+    {statuses.map(status => <option value={status} key={status}>{statusLabel(status)}</option>)}
+  </select>
 }
 
 function Confidence({ value }: { value: string }) {
@@ -266,14 +277,20 @@ function DependencyLink({ task, openTask, state }: { task: Task; openTask: (task
     <button ref={anchorRef} className={`dependency-link ${state ?? ''}`} onClick={() => openTask(task)} onFocus={() => setPreviewOpen(true)} onBlur={() => setPreviewOpen(false)} aria-label={`Open prerequisite ${task.title}`} aria-describedby={previewOpen ? previewId : undefined}>
       <span>{task.title}</span><small>{task.id}{state ? ` · ${state}` : ''}</small>
     </button>
-    <FloatingOverlay anchorRef={anchorRef} open={previewOpen} id={previewId} className="dependency-preview"><b>{task.title}</b><small>{task.id} · {task.owner}</small><small>{task.pmRole} · Due {formatDate(task.dueDate)}</small><small>{task.status} · {task.dateConfidence}</small>{task.nextAction && <small>Next: {task.nextAction}</small>}</FloatingOverlay>
+    <FloatingOverlay anchorRef={anchorRef} open={previewOpen} id={previewId} className="dependency-preview"><b>{task.title}</b><small>{task.id} · {task.owner}</small><small>{task.pmRole} · Due {formatDate(task.dueDate)}</small><small>{statusLabel(task.status)} · {task.dateConfidence}</small>{task.nextAction && <small>Next: {task.nextAction}</small>}</FloatingOverlay>
   </span>
 }
 
 function DependencySummary({ task, tasks, openTask }: { task: Task; tasks: Task[]; openTask: (task: Task) => void }) {
   const outstanding = task.dependencyIds.map(id => tasks.find(item => item.id === id)).filter((item): item is Task => Boolean(item && item.status !== 'Done'))
   const missing = task.dependencyIds.filter(id => !tasks.some(item => item.id === id))
-  if (!outstanding.length && !missing.length) return <span className="ready-note">Ready to act</span>
+  const recorded = task.dependencyIds.map(id => tasks.find(item => item.id === id)).filter((item): item is Task => Boolean(item))
+  if (!outstanding.length && !missing.length) {
+    if (recorded.length) return <span className="dependency-state satisfied">Dependency satisfied</span>
+    if (task.status === 'Deferred') return <span className="dependency-state inactive">No recorded prerequisites · deferred</span>
+    if (task.status === 'Done') return <span className="dependency-state satisfied">No outstanding prerequisite</span>
+    return <span className="dependency-state ready">Ready to act</span>
+  }
   if (outstanding.length <= 2 && !missing.length) return <span className="dependency-links">{outstanding.map(item => <DependencyLink task={item} openTask={openTask} state="outstanding" key={item.id}/>)}</span>
   return <details className="dependency-expander"><summary>{outstanding.length + missing.length} outstanding prerequisites</summary><div>{outstanding.map(item => <DependencyLink task={item} openTask={openTask} state="outstanding" key={item.id}/>)}{missing.map(id => <span className="missing-link" key={id}>Missing reference: {id}</span>)}</div></details>
 }
@@ -378,7 +395,7 @@ function ExecutionProgress({ data, setData, openTask, openTaskView }: { data: Ap
   </Section>
 }
 
-function CommandCenter({ data, setData, openTask, setView, openTaskView }: { data: AppData; setData: React.Dispatch<React.SetStateAction<AppData>>; openTask: (task: Task) => void; setView: (v: ViewId) => void; openTaskView: (view: string) => void }) {
+function CommandCenter({ data, setData, openTask, setView, openTaskView, focusTimeline }: { data: AppData; setData: React.Dispatch<React.SetStateAction<AppData>>; openTask: (task: Task) => void; setView: (v: ViewId) => void; openTaskView: (view: string) => void; focusTimeline: (milestoneId: string | null) => void }) {
   const m = metrics(data)
   const nonArchivedCount = data.tasks.filter(task => !task.archived).length
   const deferredCount = data.tasks.filter(task => !task.archived && task.status === 'Deferred').length
@@ -425,7 +442,7 @@ function CommandCenter({ data, setData, openTask, setView, openTaskView }: { dat
     <span className={`priority ${task.priority}`}>{task.priority}</span>
     <button className="focus-title" onClick={() => openTask(task)}><b>{task.title}</b><small>{task.id} · Due {formatDate(task.dueDate)} · {task.pmRole} · {task.owner}{prerequisiteTitles.length ? ` · Waiting on: ${prerequisiteTitles.join(', ')}` : task.waitingOn ? ` · Waiting on: ${task.waitingOn}` : ''}</small>{task.status === 'Blocked' && <span className="blocker-context">Blocker: {task.blockerReason || task.waitingOn || task.notes || 'Reason not recorded'}</span>}{task.nextAction && <span className="next-action-context">Next action: {task.nextAction}</span>}</button>
     <span className={`action-state ${task.status === 'Blocked' ? 'blocked' : state}`}>{task.status === 'Blocked' ? 'PM intervention' : state === 'waiting' ? 'Waiting on prerequisite' : 'Ready to act'}</span>
-    <select aria-label={`Status for ${task.id}`} value={task.status} onChange={event => updateStatus(task.id, event.target.value as TaskStatus)}>{statuses.map(status => <option key={status}>{status}</option>)}</select>
+    <StatusSelect value={task.status} label={`Status for ${task.id}`} onChange={status => updateStatus(task.id, status)}/>
   </div> }) : <Empty>{state === 'ready' ? 'No responsibilities match the immediate focus rules. Review upcoming milestones.' : 'No stakeholder follow-ups or outstanding prerequisites require near-term attention.'}</Empty>
   return <div className="page-stack">
     <PageHeader eyebrow="Personal execution workspace" title="Command Center" purpose="Identify what requires your attention, what is at risk and what comes next." action={<div className="as-of">Planning horizon<br/><strong>Dec 7, 2026 – Jan 31, 2027</strong></div>}/>
@@ -434,11 +451,11 @@ function CommandCenter({ data, setData, openTask, setView, openTaskView }: { dat
       <Kpi tone="teal" label="Completion" helpKey="overallCompletion" value={`${m.done} / ${m.total}`} detail={`${m.completion}% overall · ${m.reviewedCompletion == null ? 'Unverified' : `${m.reviewedCompletion}% reviewed (${m.reviewed})`}`} onClick={() => openTaskView('completed')}/>
       <Kpi tone="amber" label="Critical Path" helpKey="criticalPath" value={m.critical} detail="Outstanding P0 responsibilities" onClick={() => openTaskView('critical')}/>
       <Kpi tone="red" label="Overdue and Blocked" helpKey="overdue" onClick={() => openTaskView('overdueBlocked')}><div className="split-kpi"><span><b>{m.overdue}</b><small>Overdue</small></span><span><b>{m.blocked}</b><small>Blocked</small></span></div></Kpi>
-      <Kpi tone="blue" label="Next Critical Milestone" helpKey="milestoneHealth" value={nextMilestone ? formatDate(nextMilestone.date).replace(', 2026', '').replace(', 2027', '') : 'None'} detail={`${nextMilestone?.title ?? 'No upcoming milestone'} · ${nextMilestone ? milestoneHealth(nextMilestone, data) : ''}`} onClick={() => setView('timeline')}/>
-      <Kpi tone="green" label="Target Go-live" helpKey="goLive" value="Jan 11" detail={`2027 · readiness dependent · ${readiness ? milestoneHealth(readiness, data) : 'Not verified'}`} onClick={() => setView('timeline')}/>
+      <Kpi tone="blue" label="Next Critical Milestone" helpKey="milestoneHealth" value={nextMilestone ? formatDate(nextMilestone.date).replace(', 2026', '').replace(', 2027', '') : 'None'} detail={`${nextMilestone?.title ?? 'No upcoming milestone'} · ${nextMilestone ? milestoneHealth(nextMilestone, data) : ''}`} onClick={() => focusTimeline(nextMilestone?.id ?? null)}/>
+      <Kpi tone="green" label="Target Go-live" helpKey="goLive" value="Jan 11" detail={`2027 · readiness dependent · ${readiness ? milestoneHealth(readiness, data) : 'Not verified'}`} onClick={() => focusTimeline('M04')}/>
     </div>
     <Section title="Master Timeline" eyebrow="Milestone sequence · not a proportional date scale" action={<button className="link-button" onClick={() => setView('timeline')}>View proportional roadmap →</button>}>
-      <div className="milestone-sequence-wrap"><div className="milestone-sequence">{data.milestones.map((item, index) => <button className="milestone-step" key={item.id} onClick={() => setView('timeline')}><span className="milestone-date">{formatDate(item.date)}{item.endDate ? <><i>to</i>{formatDate(item.endDate)}</> : null}</span><span className="milestone-track"><span className="milestone-node">{index + 1}</span></span><span className="milestone-copy"><b>{item.title}</b><Confidence value={item.confidence}/></span></button>)}</div></div>
+      <div className="milestone-sequence-wrap"><div className="milestone-sequence">{data.milestones.map((item, index) => <button className="milestone-step" key={item.id} onClick={() => focusTimeline(item.id)}><span className="milestone-date">{formatDate(item.date)}{item.endDate ? <><i>to</i>{formatDate(item.endDate)}</> : null}</span><span className="milestone-track"><span className="milestone-node">{index + 1}</span></span><span className="milestone-copy"><b>{item.title}</b><Confidence value={item.confidence}/></span></button>)}</div></div>
     </Section>
     <div className="command-layout">
       <div className="command-primary">
@@ -457,7 +474,7 @@ function CommandCenter({ data, setData, openTask, setView, openTaskView }: { dat
           {unresolvedRisks.length ? <div className="compact-list">{unresolvedRisks.map(risk => <div key={risk.id}><span className="id-badge risk">{risk.id}</span><b>{risk.description}</b><small>{risk.owner} · {risk.status}</small></div>)}</div> : <Empty>No explicit high-priority blockers recorded. Outstanding prerequisites may still exist.</Empty>}
         </Section>
         <Section title="Upcoming Critical Path" eyebrow={`${upcomingCriticalTasks.length + upcomingCriticalMilestones.length} future priorities`} helpKey="criticalPath">
-          <details open={data.preferences.upcomingCriticalExpanded} onToggle={event => { const open = event.currentTarget.open; setData(current => ({ ...current, preferences: { ...current.preferences, upcomingCriticalExpanded: open } })) }}><summary className="compact-summary">{data.preferences.upcomingCriticalExpanded ? 'Hide future P0 work' : 'Show future P0 work'}</summary><div className="upcoming-critical">{upcomingCriticalTasks.map(task => <button key={task.id} onClick={() => openTask(task)}><span className={`priority ${task.priority}`}>{task.priority}</span><span><b>{task.title}</b><small>{task.id} · {formatDate(task.dueDate)} · {task.pmRole}</small></span><StatusPill value={task.status}/></button>)}{upcomingCriticalMilestones.map(milestone => <button key={milestone.id} onClick={() => setView('timeline')}><span className="id-badge">{milestone.id}</span><span><b>{milestone.title}</b><small>{formatDate(milestone.date)} · {milestone.confidence}</small></span><StatusPill value={milestoneHealth(milestone, data)}/></button>)}</div></details>
+          <details open={data.preferences.upcomingCriticalExpanded} onToggle={event => { const open = event.currentTarget.open; setData(current => ({ ...current, preferences: { ...current.preferences, upcomingCriticalExpanded: open } })) }}><summary className="compact-summary">{data.preferences.upcomingCriticalExpanded ? 'Hide future P0 work' : 'Show future P0 work'}</summary><div className="upcoming-critical">{upcomingCriticalTasks.map(task => <button key={task.id} onClick={() => openTask(task)}><span className={`priority ${task.priority}`}>{task.priority}</span><span><b>{task.title}</b><small>{task.id} · {formatDate(task.dueDate)} · {task.pmRole}</small></span><StatusPill value={task.status}/></button>)}{upcomingCriticalMilestones.map(milestone => <button key={milestone.id} onClick={() => focusTimeline(milestone.id)}><span className="id-badge">{milestone.id}</span><span><b>{milestone.title}</b><small>{formatDate(milestone.date)} · {milestone.confidence}</small></span><StatusPill value={milestoneHealth(milestone, data)}/></button>)}</div></details>
         </Section>
         {upcomingFollowUps.length > 0 && <Section title="Upcoming Stakeholder Follow-ups" eyebrow={`${upcomingFollowUps.length} scheduled`} helpKey="waitingOthers"><div className="compact-list">{upcomingFollowUps.map(task => <div key={task.id}><span className="id-badge">{task.id}</span><button className="title-link" onClick={() => openTask(task)}>{task.title}</button><small>{formatDate(task.followUpDate)} · {task.waitingOn || task.owner}</small></div>)}</div></Section>}
       </aside>
@@ -479,28 +496,143 @@ function CommandCenter({ data, setData, openTask, setView, openTaskView }: { dat
   </div>
 }
 
-function Timeline({ data, setData, openTask }: { data: AppData; setData: React.Dispatch<React.SetStateAction<AppData>>; openTask: (t: Task) => void }) {
-  const [workstreamFilter, setWorkstreamFilter] = useState('all')
-  const lanes = data.workstreams.filter(ws => workstreamFilter === 'all' || ws.id === workstreamFilter).map(ws => ({ ...ws, tasks: data.tasks.filter(t => t.workstreamId === ws.id && !t.archived) }))
-  const left = (date: string) => Math.max(0, Math.min(100, ((new Date(date).getTime() - new Date('2026-12-07').getTime()) / (55 * 86400000)) * 100))
+function TimelineTaskMark({ task, tasks, color, position, width, openTask, strategic = false }: { task: Task; tasks: Task[]; color: string; position: number; width: number; openTask: (task: Task) => void; strategic?: boolean }) {
+  const [previewOpen, setPreviewOpen] = useState(false)
+  const previewId = useId()
+  const anchorRef = useRef<HTMLButtonElement>(null)
+  const dependencies = task.dependencyIds.map(id => tasks.find(item => item.id === id)).filter((item): item is Task => Boolean(item))
+  return <span className="timeline-mark-wrap" style={{ left: `${position}%`, width: task.startDate ? `${width}%` : undefined }}>
+    <button
+      ref={anchorRef}
+      className={`${task.startDate ? 'timeline-activity' : 'timeline-deadline'} ${task.dateConfidence === 'Proposed' ? 'proposed' : ''} ${dependencies.length ? 'has-dependency' : ''} ${strategic ? 'strategic' : ''}`}
+      style={{ borderColor: color, backgroundColor: task.startDate ? color : undefined }}
+      onClick={() => openTask(task)}
+      onMouseEnter={() => setPreviewOpen(true)}
+      onMouseLeave={() => setPreviewOpen(false)}
+      onFocus={() => setPreviewOpen(true)}
+      onBlur={() => setPreviewOpen(false)}
+      aria-label={`${task.title}, ${task.id}, due ${formatDate(task.dueDate)}`}
+      aria-describedby={previewOpen ? previewId : undefined}
+    ><span>{task.title}</span><small>{task.id}</small></button>
+    <FloatingOverlay anchorRef={anchorRef} open={previewOpen} id={previewId} className="timeline-preview">
+      <b>{task.title}</b>
+      <small>{task.id} · Accountable owner: {task.owner}</small>
+      <small>Due {formatDate(task.dueDate)} · {statusLabel(task.status)}</small>
+      <small>Date confidence: {task.dateConfidence}</small>
+      <small>{dependencies.length ? `Depends on: ${dependencies.map(item => `${item.title} (${statusLabel(item.status)})`).join(', ')}` : 'No recorded task dependencies'}</small>
+    </FloatingOverlay>
+  </span>
+}
+
+function Timeline({ data, setData, openTask, targetId }: { data: AppData; setData: React.Dispatch<React.SetStateAction<AppData>>; openTask: (t: Task) => void; targetId: string | null }) {
+  const scrollRef = useRef<HTMLDivElement>(null)
+  const planStart = '2026-12-07'
+  const planEnd = '2027-01-31'
+  const totalDays = 55
+  const mode = data.preferences.timelineMode
+  const expanded = data.preferences.timelineExpandedWorkstreams
+  const workstreamFilter = data.preferences.workstreamFilter
+  const position = (date: string) => Math.max(0, Math.min(100, ((new Date(`${date}T12:00:00`).getTime() - new Date(`${planStart}T12:00:00`).getTime()) / (totalDays * 86400000)) * 100))
+  const targetWorkstreams = data.milestones.find(milestone => milestone.id === targetId)?.workstreamIds ?? []
+  const visibleWorkstreams = data.workstreams.filter(workstream => workstreamFilter === 'all' || workstream.id === workstreamFilter || targetWorkstreams.includes(workstream.id))
+  const today = todayIso()
+  const todayInRange = today >= planStart && today <= planEnd
+  const todayPosition = position(today)
+  const setPreference = (changes: Partial<AppData['preferences']>) => setData(current => ({ ...current, preferences: { ...current.preferences, ...changes } }))
+  const toggleWorkstream = (id: string) => setPreference({ timelineExpandedWorkstreams: expanded.includes(id) ? expanded.filter(item => item !== id) : [...expanded, id] })
+  const focusMilestone = (id: string) => {
+    const marker = scrollRef.current?.querySelector<HTMLElement>(`[data-milestone-id="${id}"]`)
+    if (marker) {
+      marker.scrollIntoView({ behavior: 'smooth', block: 'center', inline: 'center' })
+      marker.focus({ preventScroll: true })
+      return
+    }
+    document.getElementById(`milestone-${id}`)?.scrollIntoView({ behavior: 'smooth', block: 'center' })
+  }
+  useEffect(() => {
+    if (!targetId) return
+    const frame = window.requestAnimationFrame(() => focusMilestone(targetId))
+    return () => window.cancelAnimationFrame(frame)
+  }, [targetId, mode, workstreamFilter])
+  const scrollToToday = () => {
+    if (!todayInRange || !scrollRef.current) return
+    const viewport = scrollRef.current
+    const trackWidth = viewport.scrollWidth - 300
+    viewport.scrollTo({ left: Math.max(0, 300 + trackWidth * todayPosition / 100 - viewport.clientWidth / 2), behavior: 'smooth' })
+  }
+  const weekGrid = <div className="timeline-week-grid" aria-hidden="true">{weeks.map(week => <span key={week.label}/>)}</div>
+  const milestoneMarks = (workstreamId: string) => data.milestones.filter(milestone => milestone.workstreamIds.includes(workstreamId)).map(milestone => {
+    const width = milestone.endDate ? Math.max(1.4, position(milestone.endDate) - position(milestone.date)) : 0
+    return <button
+      key={milestone.id}
+      data-milestone-id={milestone.id}
+      className={`timeline-milestone ${milestone.endDate ? 'range' : ''} ${milestone.confidence === 'Proposed' ? 'proposed' : ''} ${targetId === milestone.id ? 'timeline-target-highlight' : ''}`}
+      style={{ left: `${position(milestone.date)}%`, width: milestone.endDate ? `${width}%` : undefined }}
+      onClick={() => document.getElementById(`milestone-${milestone.id}`)?.scrollIntoView({ behavior: 'smooth', block: 'center' })}
+      title={`${milestone.title} · ${formatDate(milestone.date)}${milestone.endDate ? ` to ${formatDate(milestone.endDate)}` : ''} · ${milestone.confidence}`}
+      aria-label={`${milestone.title}, ${milestone.id}, ${formatDate(milestone.date)}${milestone.endDate ? ` to ${formatDate(milestone.endDate)}` : ''}`}
+    ><span>{milestone.title}</span><small>{milestone.id}</small></button>
+  })
   return <div className="page-stack">
-    <PageHeader eyebrow="Dec 7, 2026 – Jan 31, 2027" title="Master Timeline" purpose="Understand milestone sequencing, parallel workstreams and dependencies." action={<div className="legend"><span><i className="dot agreed"/>Agreed target</span><span><i className="dot proposed"/>Proposed</span><span><i className="deadline-symbol"/>Deadline only</span><span><i className="dot dependency"/>Dependency</span></div>}/>
-    <Section title="Proportional date-scale roadmap" eyebrow="8 weekly periods · positions reflect recorded dates" action={<label className="inline-filter">Workstream<select value={workstreamFilter} onChange={event => setWorkstreamFilter(event.target.value)}><option value="all">All workstreams</option>{data.workstreams.map(item => <option value={item.id} key={item.id}>{item.name}</option>)}</select></label>}>
-      <div className="roadmap-wrap"><div className="roadmap">
-        <div className="roadmap-head"><div>Workstream</div>{weeks.map(w => <div key={w.label}>{w.label}</div>)}</div>
-        {lanes.map(lane => <div className="roadmap-row" style={{ minHeight: `${Math.max(70, lane.tasks.length * 18 + 24)}px` }} key={lane.id}><div className="lane-label"><i style={{ background: lane.color }}/><span><b>{lane.name}</b><small>{lane.owner}</small></span></div><div className="lane-track">
-          <div className="week-grid">{weeks.map(w => <span key={w.label}/>)}</div>
-          {lane.tasks.map((t, index) => t.startDate
-            ? <button key={t.id} onClick={() => openTask(t)} className={`gantt-bar ${t.dateConfidence === 'Proposed' ? 'dashed' : ''}`} style={{ left: `${left(t.startDate)}%`, width: `${Math.max(3, left(t.dueDate) - left(t.startDate) + 1.8)}%`, top: `${10 + index * 18}px`, backgroundColor: lane.color }} title={`${t.id}: ${t.title}`}><span>{t.id} · {t.title}</span></button>
-            : <button key={t.id} onClick={() => openTask(t)} className={`task-deadline-marker ${t.dateConfidence === 'Proposed' ? 'dashed' : ''}`} style={{ left: `${left(t.dueDate)}%`, top: `${9 + index * 18}px`, borderColor: lane.color }} title={`${t.id}: ${t.title} — deadline ${formatDate(t.dueDate)}`}><span>{t.id}</span></button>)}
-          {data.milestones.filter(m => m.workstreamIds.includes(lane.id)).map(m => <button key={m.id} className={`milestone-marker ${m.confidence === 'Proposed' ? 'dashed' : ''}`} style={{ left: `${left(m.date)}%` }} title={`${m.id}: ${m.title}`} onClick={() => document.getElementById(`milestone-${m.id}`)?.scrollIntoView({ behavior: 'smooth', block: 'center' })}/>)}
-        </div></div>)}
-      </div></div>
+    <PageHeader eyebrow="Dec 7, 2026 – Jan 31, 2027" title="Master Timeline" purpose="Switch between delivery health and task-level execution without changing any recorded dates."/>
+    <Section title="Proportional date-scale roadmap" eyebrow="Recorded dates are authoritative · 8 weekly periods">
+      <div className="timeline-toolbar">
+        <div className="timeline-mode" role="group" aria-label="Timeline view mode">
+          <button className={mode === 'strategic' ? 'active' : ''} onClick={() => setPreference({ timelineMode: 'strategic' })}>Strategic Overview</button>
+          <button className={mode === 'detailed' ? 'active' : ''} onClick={() => setPreference({ timelineMode: 'detailed' })}>Detailed Execution</button>
+        </div>
+        <label className="inline-filter">Workstream<select value={workstreamFilter} onChange={event => setPreference({ workstreamFilter: event.target.value })}><option value="all">All workstreams</option>{data.workstreams.map(item => <option value={item.id} key={item.id}>{item.name}</option>)}</select></label>
+        {mode === 'detailed' && <div className="timeline-expand-controls"><button className="secondary" onClick={() => setPreference({ timelineExpandedWorkstreams: visibleWorkstreams.map(item => item.id) })}>Expand all</button><button className="secondary" onClick={() => setPreference({ timelineExpandedWorkstreams: [] })}>Collapse all</button></div>}
+        <button className="secondary timeline-today-button" disabled={!todayInRange} onClick={scrollToToday}>{todayInRange ? `Today · ${formatDate(today)}` : `Today (${formatDate(today)}) is outside plan`}</button>
+      </div>
+      <div className="timeline-legend" aria-label="Timeline legend">
+        <span><i className="legend-activity"/>Recorded activity range</span>
+        <span><i className="legend-deadline"/>Deadline only</span>
+        <span><i className="legend-agreed"/>Agreed target</span>
+        <span><i className="legend-proposed"/>Proposed</span>
+        <span><i className="legend-dependency"/>Dependency</span>
+        <span><i className="legend-today"/>Today</span>
+      </div>
+      <div className="timeline-scroll" ref={scrollRef}>
+        <div className="timeline-grid">
+          <div className="timeline-header">
+            <div className="timeline-corner">{mode === 'strategic' ? 'Workstream and delivery health' : 'Workstream / responsibility'}</div>
+            <div className="timeline-date-header">{weeks.map(week => <div key={week.label}><b>{week.label}</b><small>{formatDate(week.start)} – {formatDate(week.end)}</small></div>)}</div>
+          </div>
+          {visibleWorkstreams.map(workstream => {
+            const tasks = data.tasks.filter(task => task.workstreamId === workstream.id && !task.archived)
+            const p0Tasks = tasks.filter(task => task.priority === 'P0')
+            const openP0 = p0Tasks.filter(task => !['Done', 'Deferred'].includes(task.status)).length
+            const isExpanded = expanded.includes(workstream.id)
+            if (mode === 'strategic') return <div className="timeline-row timeline-strategic-row" key={workstream.id}>
+              <div className="timeline-label workstream-label"><i style={{ background: workstream.color }}/><span><b>{workstream.name}</b><small>{workstream.objective}</small><em>{openP0} open P0 · {tasks.length} responsibilities</em></span></div>
+              <div className="timeline-track strategic-track">{weekGrid}{todayInRange && <i className="timeline-today-line" style={{ left: `${todayPosition}%` }}/>}
+                {milestoneMarks(workstream.id)}
+                {p0Tasks.map(task => <TimelineTaskMark key={task.id} task={task} tasks={data.tasks} color={workstream.color} position={position(task.startDate || task.dueDate)} width={Math.max(1.8, position(task.dueDate) - position(task.startDate || task.dueDate))} openTask={openTask} strategic/>)}
+              </div>
+            </div>
+            return <div className="timeline-workstream-group" key={workstream.id}>
+              <div className="timeline-row timeline-group-row">
+                <button className="timeline-label workstream-label" onClick={() => toggleWorkstream(workstream.id)} aria-expanded={isExpanded}><span className="timeline-chevron">{isExpanded ? '−' : '+'}</span><i style={{ background: workstream.color }}/><span><b>{workstream.name}</b><small>{tasks.length} responsibilities · {workstream.owner}</small></span></button>
+                <div className="timeline-track group-track">{weekGrid}{todayInRange && <i className="timeline-today-line" style={{ left: `${todayPosition}%` }}/>} {milestoneMarks(workstream.id)}</div>
+              </div>
+              {isExpanded && tasks.map(task => {
+                const dependencies = task.dependencyIds.map(id => data.tasks.find(item => item.id === id)).filter((item): item is Task => Boolean(item))
+                return <div className="timeline-row timeline-task-row" key={task.id}>
+                  <button className="timeline-label task-label" onClick={() => openTask(task)}><span><b>{task.title}</b><small>{task.id} · {task.owner} · {statusLabel(task.status)}</small>{dependencies.length > 0 && <em>Depends on {dependencies.map(item => item.title).join(', ')}</em>}</span></button>
+                  <div className="timeline-track">{weekGrid}{todayInRange && <i className="timeline-today-line" style={{ left: `${todayPosition}%` }}/>}<TimelineTaskMark task={task} tasks={data.tasks} color={workstream.color} position={position(task.startDate || task.dueDate)} width={Math.max(1.8, position(task.dueDate) - position(task.startDate || task.dueDate))} openTask={openTask}/></div>
+                </div>
+              })}
+            </div>
+          })}
+        </div>
+      </div>
+      {!todayInRange && <p className="timeline-date-note">The current date is outside this recorded planning horizon, so no in-grid Today line is shown.</p>}
     </Section>
     <Section title="Milestone register" eyebrow="Dates and derived health">
       <div className="cards-row milestone-health-cards">{data.milestones.map(milestone => {
         const details = milestoneHealthDetails(milestone, data)
-        return <article className="milestone-card" id={`milestone-${milestone.id}`} key={milestone.id}><div><span className="id-badge">{milestone.id}</span><Confidence value={milestone.confidence} /></div><h3>{milestone.title}</h3><p>{formatDate(milestone.date)}{milestone.endDate ? ` – ${formatDate(milestone.endDate)}` : ''}</p><div className="health-line"><StatusPill value={details.health}/><small>{details.source}</small><HelpInfo glossaryKey="milestoneHealth"/></div><p className="health-reason">{details.reason}</p><label className="manual-health">Manual assessment<select value={milestone.manualHealth ?? ''} onChange={event => setData(current => ({ ...current, milestones: current.milestones.map(item => item.id === milestone.id ? { ...item, manualHealth: event.target.value as typeof milestone.manualHealth } : item) }))}><option value="">Use system-derived</option><option>Not verified</option><option>On track</option><option>At risk</option><option>Blocked</option></select></label><label className="manual-health">Required explanation<textarea value={milestone.manualHealthExplanation ?? ''} onChange={event => setData(current => ({ ...current, milestones: current.milestones.map(item => item.id === milestone.id ? { ...item, manualHealthExplanation: event.target.value } : item) }))} placeholder="Required when manual assessment is selected"/></label></article>
+        return <article className={`milestone-card ${targetId === milestone.id ? 'timeline-target-highlight' : ''}`} id={`milestone-${milestone.id}`} key={milestone.id}><div><span className="id-badge">{milestone.id}</span><Confidence value={milestone.confidence} /></div><h3>{milestone.title}</h3><p>{formatDate(milestone.date)}{milestone.endDate ? ` – ${formatDate(milestone.endDate)}` : ''}</p><div className="health-line"><StatusPill value={details.health}/><small>{details.source}</small><HelpInfo glossaryKey="milestoneHealth"/></div><p className="health-reason">{details.reason}</p><label className="manual-health">Manual assessment<select value={milestone.manualHealth ?? ''} onChange={event => setData(current => ({ ...current, milestones: current.milestones.map(item => item.id === milestone.id ? { ...item, manualHealth: event.target.value as typeof milestone.manualHealth } : item) }))}><option value="">Use system-derived</option><option>Not verified</option><option>On track</option><option>At risk</option><option>Blocked</option></select></label><label className="manual-health">Required explanation<textarea value={milestone.manualHealthExplanation ?? ''} onChange={event => setData(current => ({ ...current, milestones: current.milestones.map(item => item.id === milestone.id ? { ...item, manualHealthExplanation: event.target.value } : item) }))} placeholder="Required when manual assessment is selected"/></label></article>
       })}</div>
     </Section>
   </div>
@@ -584,7 +716,7 @@ function Weekly({ data, setData, openTask }: { data: AppData; setData: React.Dis
     <div className="quick-filters" aria-label="Weekly quick filters">{[['all','All responsibilities'],['own','My direct deliverables'],['facilitate','Facilitate'],['monitor','Monitor'],['waiting','Waiting on others'],['completed','Completed']].map(([value, label]) => <button className={quickFilter === value ? 'active' : ''} key={value} onClick={() => setQuickFilter(value)}>{label}</button>)}<button className="review-trigger" onClick={() => setReviewMode(value => !value)}>Status Review · {reviewedCount}/{initialTasks.length}</button></div>
     {reviewMode && <Section title="Guided Status Review" eyebrow={`${reviewedCount} reviewed · ${initialTasks.length - reviewedCount} remaining`} action={<button className="link-button" onClick={() => setReviewMode(false)}>Close review</button>}>
       <div className="review-progress"><div className="bar"><i style={{ width: `${initialTasks.length ? reviewedCount / initialTasks.length * 100 : 0}%` }}/></div><span>No status is changed automatically.</span></div>
-      <div className="status-review-list">{initialTasks.map(task => <div key={task.id}><span className={`priority ${task.priority}`}>{task.priority}</span><button onClick={() => openTask(task)}><b>{task.id} · {task.title}</b><small>{task.owner}</small></button><select aria-label={`Review status for ${task.id}`} value={task.status} onChange={event => setStatus(task.id, event.target.value as TaskStatus)}>{statuses.map(status => <option value={status} key={status}>{status === 'Not verified' ? 'Leave unverified' : status}</option>)}</select></div>)}</div>
+      <div className="status-review-list">{initialTasks.map(task => <div key={task.id}><span className={`priority ${task.priority}`}>{task.priority}</span><button onClick={() => openTask(task)}><b>{task.id} · {task.title}</b><small>{task.owner}</small></button><StatusSelect value={task.status} label={`Review status for ${task.id}`} onChange={status => setStatus(task.id, status)}/></div>)}</div>
     </Section>}
     <div className="weekly-layout">
       <Section title="Overdue and carried over" eyebrow="Incomplete prior-week records">{group('Carried-over responsibilities', carryover, 'Original record')}</Section>
@@ -632,14 +764,20 @@ function TaskRegister({ data, setData, openTask, addTask, quickView, setQuickVie
     `${task.id} ${task.title} ${task.description} ${task.owner}`.toLowerCase().includes(search.toLowerCase())
   ).sort((a, b) => sort === 'priority' ? priorityOrder[a.priority] - priorityOrder[b.priority] || a.dueDate.localeCompare(b.dueDate) : a.dueDate.localeCompare(b.dueDate))
   const toggle = (id: string) => setData(current => ({ ...current, tasks: current.tasks.map(task => task.id === id ? toggleTaskCompletion(task) : task) }))
+  const updateTaskStatus = (id: string, status: TaskStatus) => setData(current => {
+    const task = current.tasks.find(item => item.id === id)
+    if (!task) return current
+    const updated = taskWithRequestedStatus(task, status)
+    return updated ? { ...current, tasks: current.tasks.map(item => item.id === id ? updated : item) } : current
+  })
   const clearFilters = () => { setSearch(''); setStatus('all'); setRole('all'); setWorkstream('all'); setPriority('all'); setDueFilter('all'); setSort('priority'); setQuickView('all') }
   const activeFilterCount = [search, status, role, workstream, priority, dueFilter].filter((value, index) => index === 0 ? Boolean(value) : value !== 'all').length + (sort !== 'priority' ? 1 : 0) + (quickView !== 'all' ? 1 : 0)
   return <div className="page-stack">
     <PageHeader eyebrow="Single source of personal execution data" title="Master Task Register" purpose="Manage responsibilities, ownership, deadlines and execution details." action={<div className="register-actions"><button className="secondary" aria-pressed={showContext} onClick={() => setShowContext(value => !value)}>{showContext ? 'Hide' : 'Show'} Execution Context</button><button className="primary" onClick={addTask}>+ Add task</button></div>}/>
     <div className="quick-filters register-views" aria-label="Saved task views">{[['all','All responsibilities'],['own','My deliverables'],['critical','Critical path'],['week','Due this week'],['waiting','Waiting on others'],['unverified','Unverified responsibilities'],['completed','Completed']].map(([value, label]) => <button className={quickView === value ? 'active' : ''} key={value} onClick={() => setQuickView(value)}>{label}</button>)}</div>
-    <div className="filterbar"><label className="search"><span>Search</span><input aria-label="Search task register" value={search} onChange={event => setSearch(event.target.value)} placeholder="ID, title, owner..." /></label><label>Priority<select value={priority} onChange={event => setPriority(event.target.value)}><option value="all">All priorities</option><option>P0</option><option>P1</option><option>P2</option><option>P3</option></select></label><label>Workstream<select value={workstream} onChange={event => setWorkstream(event.target.value)}><option value="all">All workstreams</option>{data.workstreams.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}</select></label><label>PM role<select value={role} onChange={event => setRole(event.target.value)}><option value="all">All roles</option><option>Own</option><option>Facilitate</option><option>Monitor</option></select></label><label>Status<select value={status} onChange={event => setStatus(event.target.value)}><option value="all">All statuses</option>{statuses.map(item => <option key={item}>{item}</option>)}</select></label><label>Due date<select value={dueFilter} onChange={event => setDueFilter(event.target.value)}><option value="all">Any due date</option><option value="overdue">Overdue</option><option value="today">Due today</option><option value="week">Selected week</option><option value="future">Future</option></select></label><label>Sort<select value={sort} onChange={event => setSort(event.target.value)}><option value="priority">Priority</option><option value="due">Due date</option></select></label><button className="secondary" onClick={clearFilters}>Clear filters{activeFilterCount ? ` (${activeFilterCount})` : ''}</button><button className="secondary export-filtered" onClick={() => download('pm-task-register-filtered.csv', tasksToCsv(filtered, data.tasks), 'text/csv')}>Export filtered CSV</button></div>
+    <div className="filterbar"><label className="search"><span>Search</span><input aria-label="Search task register" value={search} onChange={event => setSearch(event.target.value)} placeholder="ID, title, owner..." /></label><label>Priority<select value={priority} onChange={event => setPriority(event.target.value)}><option value="all">All priorities</option><option>P0</option><option>P1</option><option>P2</option><option>P3</option></select></label><label>Workstream<select value={workstream} onChange={event => setWorkstream(event.target.value)}><option value="all">All workstreams</option>{data.workstreams.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}</select></label><label>PM role<select value={role} onChange={event => setRole(event.target.value)}><option value="all">All roles</option><option>Own</option><option>Facilitate</option><option>Monitor</option></select></label><label>Status<select value={status} onChange={event => setStatus(event.target.value)}><option value="all">All statuses</option>{statuses.map(item => <option value={item} key={item}>{statusLabel(item)}</option>)}</select></label><label>Due date<select value={dueFilter} onChange={event => setDueFilter(event.target.value)}><option value="all">Any due date</option><option value="overdue">Overdue</option><option value="today">Due today</option><option value="week">Selected week</option><option value="future">Future</option></select></label><label>Sort<select value={sort} onChange={event => setSort(event.target.value)}><option value="priority">Priority</option><option value="due">Due date</option></select></label><button className="secondary" onClick={clearFilters}>Clear filters{activeFilterCount ? ` (${activeFilterCount})` : ''}</button><button className="secondary export-filtered" onClick={() => download('pm-task-register-filtered.csv', tasksToCsv(filtered, data.tasks), 'text/csv')}>Export filtered CSV</button></div>
     <div className="filter-summary"><b>{filtered.length}</b> responsibilities shown · <b>{activeFilterCount}</b> active filters · {data.tasks.filter(t => t.archived).length} archived</div>
-    <div className="table-panel compact-register"><div className="table-scroll"><table className={showContext ? 'with-context' : ''}><thead><tr><th>Done</th><th>Priority</th><th>Task</th><th>Workstream</th><th>PM role</th><th>Accountable owner</th><th>Due date</th><th>Status</th><th>Dependencies <HelpInfo glossaryKey="waitingPrerequisite"/></th>{showContext && <th>Execution Context</th>}</tr></thead><tbody>{filtered.map(task => <tr key={task.id}><td><input aria-label={`Mark ${task.title} complete`} type="checkbox" checked={task.status === 'Done'} onChange={() => toggle(task.id)}/></td><td><span className={`priority ${task.priority}`}>{task.priority}</span></td><td><button className="title-link" onClick={() => openTask(task)}>{task.title}</button><small>{task.id} · {task.dateConfidence}</small></td><td>{data.workstreams.find(item => item.id === task.workstreamId)?.name}</td><td>{task.pmRole}</td><td>{task.owner}</td><td><span className={isOverdue(task) ? 'overdue' : ''}>{formatDate(task.dueDate)}</span></td><td><StatusPill value={task.status}/></td><td><DependencySummary task={task} tasks={data.tasks} openTask={openTask}/></td>{showContext && <td className="execution-context-column"><ExecutionContext task={task} tasks={data.tasks} openTask={openTask}/></td>}</tr>)}</tbody></table></div>{!filtered.length && <div className="table-empty">No tasks match the selected filters. <button className="link-button" onClick={clearFilters}>Clear Filters</button></div>}</div>
+    <div className="table-panel compact-register"><div className="table-scroll"><table className={showContext ? 'with-context' : ''}><thead><tr><th>Completed</th><th>Priority</th><th>Task</th><th>Workstream</th><th>PM role</th><th>Accountable owner</th><th>Due date</th><th>Status</th><th>Dependencies <HelpInfo glossaryKey="waitingPrerequisite"/></th>{showContext && <th>Execution Context</th>}</tr></thead><tbody>{filtered.map(task => <tr key={task.id}><td><input aria-label={`Mark ${task.title} complete`} type="checkbox" checked={task.status === 'Done'} onChange={() => toggle(task.id)}/></td><td><span className={`priority ${task.priority}`}>{task.priority}</span></td><td><button className="title-link" onClick={() => openTask(task)}>{task.title}</button><small>{task.id} · {task.dateConfidence}</small></td><td>{data.workstreams.find(item => item.id === task.workstreamId)?.name}</td><td>{task.pmRole}</td><td>{task.owner}</td><td><span className={isOverdue(task) ? 'overdue' : ''}>{formatDate(task.dueDate)}</span></td><td><StatusSelect value={task.status} label={`Status for ${task.id}`} onChange={status => updateTaskStatus(task.id, status)}/></td><td><DependencySummary task={task} tasks={data.tasks} openTask={openTask}/></td>{showContext && <td className="execution-context-column"><ExecutionContext task={task} tasks={data.tasks} openTask={openTask}/></td>}</tr>)}</tbody></table></div>{!filtered.length && <div className="table-empty">No tasks match the selected filters. <button className="link-button" onClick={clearFilters}>Clear Filters</button></div>}</div>
   </div>
 }
 
@@ -675,12 +813,20 @@ function DecisionsView({ data, setData, openTask, activeTab, setActiveTab }: { d
       const outstanding = predecessors.filter(item => item.status !== 'Done')
       const downstream = downstreamTasks(task.id, data.tasks)
       const milestones = data.milestones.filter(milestone => milestone.linkedTaskIds.includes(task.id))
-      const state = task.status === 'Blocked' ? 'Explicitly blocked' : predecessors.length && !outstanding.length ? 'Dependency satisfied' : outstanding.length ? 'Waiting on prerequisite' : 'Ready to act'
+      const state = task.status === 'Blocked'
+        ? 'Explicitly blocked'
+        : outstanding.length
+          ? 'Waiting on prerequisite'
+          : predecessors.length || task.status === 'Done'
+            ? 'Dependency satisfied'
+            : task.status === 'Deferred'
+              ? 'Deferred'
+              : 'Ready to act'
       const impact = [...downstream.map(item => item.id), ...milestones.map(item => item.id)]
       return <article key={task.id}><div className="card-top"><button className="table-link" onClick={() => openTask(task)}>{task.id}</button><StatusPill value={state}/></div><h3>{task.title}</h3><dl><div><dt>Required predecessors</dt><dd>{predecessors.length ? predecessors.map(item => <DependencyLink task={item} openTask={openTask} state={item.status === 'Done' ? 'satisfied' : 'outstanding'} key={item.id}/>) : 'None'}</dd></div><div><dt>Outstanding prerequisites</dt><dd>{outstanding.length ? outstanding.map(item => <DependencyLink task={item} openTask={openTask} state="outstanding" key={item.id}/>) : 'None'}</dd></div><div><dt>Downstream tasks</dt><dd>{downstream.length ? downstream.map(item => <DependencyLink task={item} openTask={openTask} key={item.id}/>) : 'None'}</dd></div><div><dt>Linked milestones</dt><dd>{milestones.length ? milestones.map(item => <span className="linked-milestone" key={item.id}>{item.title}<small>{item.id}</small></span>) : 'None'}</dd></div><div className="wide"><dt>Potential impact of delay</dt><dd>{impact.length ? `May affect ${[...downstream.map(item => item.title), ...milestones.map(item => item.title)].join(', ')}; dates are not automatically changed.` : 'No linked downstream task or milestone.'}</dd></div></dl></article>
     })}</div>
   </Section> : activeTab === 'critical' ? <Section title="Management-Designated Critical Path" eyebrow="P0 designation · not a mathematically calculated path">
-    <div className="critical-chain">{criticalIds.map((id, index) => { const task = data.tasks.find(item => item.id === id)!; return <div key={id}><span className="chain-index">{index + 1}</span><button onClick={() => openTask(task)}><b>{task.id} · {task.title}</b><small>Due {formatDate(task.dueDate)} · Depends on {task.dependencyIds.join(', ') || 'no recorded predecessor'} · {task.status}</small></button>{index < criticalIds.length - 1 && <i/>}</div> })}</div><h3 className="subsection-title">Parallel prerequisites</h3><div className="parallel-prereqs">{parallelIds.map(id => { const task = data.tasks.find(item => item.id === id)!; return <button key={id} onClick={() => openTask(task)}><span className={`priority ${task.priority}`}>{task.priority}</span><span><b>{task.id} · {task.title}</b><small>Existing dependencies: {task.dependencyIds.join(', ') || 'None'} · {task.status}</small></span></button> })}</div>
+    <div className="critical-chain">{criticalIds.map((id, index) => { const task = data.tasks.find(item => item.id === id)!; return <div key={id}><span className="chain-index">{index + 1}</span><button onClick={() => openTask(task)}><b>{task.id} · {task.title}</b><small>Due {formatDate(task.dueDate)} · Depends on {task.dependencyIds.join(', ') || 'no recorded predecessor'} · {statusLabel(task.status)}</small></button>{index < criticalIds.length - 1 && <i/>}</div> })}</div><h3 className="subsection-title">Parallel prerequisites</h3><div className="parallel-prereqs">{parallelIds.map(id => { const task = data.tasks.find(item => item.id === id)!; return <button key={id} onClick={() => openTask(task)}><span className={`priority ${task.priority}`}>{task.priority}</span><span><b>{task.id} · {task.title}</b><small>Existing dependencies: {task.dependencyIds.join(', ') || 'None'} · {statusLabel(task.status)}</small></span></button> })}</div>
   </Section> : activeTab === 'waiting' ? <Section title="Waiting on Others" eyebrow={`${followUpTasks.length} stakeholder follow-ups · TA-led execution`}>
     <div className="stakeholder-groups">{Object.entries(groups).map(([stakeholder, tasks]) => <article key={stakeholder}><header><h3>{stakeholder}</h3><span>{tasks.length}</span></header>{tasks.map(task => <div className="stakeholder-task" key={task.id}><button onClick={() => openTask(task)}><b>{task.id} · {task.title}</b><small>Accountable: {task.owner} · Partners: {task.partners || 'None recorded'} · {hasOutstandingDependency(task, data.tasks) ? `Outstanding: ${task.dependencyIds.filter(id => data.tasks.find(item => item.id === id)?.status !== 'Done').join(', ')}` : 'No outstanding prerequisite'}</small><small>Next: {task.nextAction || 'Not recorded'} · Follow-up: {formatDate(task.followUpDate)}</small></button><div><label>Accepted ownership<input value={task.acceptedOwner} onChange={event => setData(current => ({ ...current, tasks: current.tasks.map(item => item.id === task.id ? { ...item, acceptedOwner: event.target.value, lastUpdated: todayIso() } : item) }))}/></label><label>Confirmed commitment<input type="date" value={task.confirmedCommitmentDate} onChange={event => setData(current => ({ ...current, tasks: current.tasks.map(item => item.id === task.id ? { ...item, confirmedCommitmentDate: event.target.value, lastUpdated: todayIso() } : item) }))}/></label></div></div>)}</article>)}</div>
   </Section> : activeTab === 'readiness' ? <Section title="Go-live Readiness Assessment" eyebrow="Linked to T14, T21 and M03 · proposed dimensions">
@@ -705,7 +851,7 @@ function WorkstreamsView({ data, openTask }: { data: AppData; openTask: (t: Task
   const decisions = data.decisions.filter(d => d.linkedTaskIds.some(id => tasks.some(t => t.id === id)) && d.status !== 'Resolved')
   const risks = data.risks.filter(r => r.workstreamId === ws.id && !r.archived && r.status !== 'Resolved')
   return <div className="page-stack"><PageHeader eyebrow="TA-led delivery · OTA orchestration" title="Workstreams" purpose="Understand progress, ownership and outcomes across the program."/><div className="workstream-tabs">{data.workstreams.map(w => <button key={w.id} className={selected === w.id ? 'active' : ''} onClick={() => setSelected(w.id)}><i style={{ background: w.color }}/>{w.name}</button>)}</div>
-    <div className="workstream-hero" style={{ '--ws-color': ws.color } as React.CSSProperties}><div><span className="eyebrow">{ws.shortName}</span><h2>{ws.name}</h2><p>{ws.objective}</p></div><div className="owner-block"><small>Accountable lead</small><b>{ws.owner}</b><small>Supporting stakeholders</small><span>{ws.stakeholders}</span></div><div className="progress-block"><small>Reviewed task progress</small><strong>{progress === null ? 'Unverified' : `${progress}%`}</strong><div className="bar"><i style={{ width: `${progress ?? 0}%` }}/></div><span>{tasks.filter(t => t.status === 'Done').length} done · {tasks.length} total</span></div></div>
+    <div className="workstream-hero" style={{ '--ws-color': ws.color } as React.CSSProperties}><div><span className="eyebrow">{ws.shortName}</span><h2>{ws.name}</h2><p>{ws.objective}</p></div><div className="owner-block"><small>Accountable lead</small><b>{ws.owner}</b><small>Supporting stakeholders</small><span>{ws.stakeholders}</span></div><div className="progress-block"><small>Reviewed task progress</small><strong>{progress === null ? 'Unverified' : `${progress}%`}</strong><div className="bar"><i style={{ width: `${progress ?? 0}%` }}/></div><span>{tasks.filter(t => t.status === 'Done').length} completed · {tasks.length} total</span></div></div>
     <div className="workstream-grid"><Section title="Responsibilities" eyebrow={`${tasks.length} shared records`} className="span-2"><div className="list">{tasks.map(t => <button className="task-row" key={t.id} onClick={() => openTask(t)}><span className={`priority ${t.priority}`}>{t.priority}</span><span className="task-main"><b>{t.title}</b><small>{t.owner} · PM role: {t.pmRole}</small></span><StatusPill value={t.status}/></button>)}</div></Section><Section title="Key milestones" eyebrow="Linked plan">{data.milestones.filter(m => m.workstreamIds.includes(ws.id)).map(m => <div className="mini-record" key={m.id}><span className="id-badge">{m.id}</span><b>{m.title}</b><small>{formatDate(m.date)} · {m.confidence}</small></div>)}</Section><Section title="Open decisions" eyebrow={`${decisions.length} linked`}>{decisions.map(d => <div className="mini-record" key={d.id}><span className="id-badge">{d.id}</span><b>{d.title}</b><small>{d.owner} · {d.status}</small></div>)}</Section><Section title="Risks & dependencies" eyebrow={`${risks.length} planning risks`}>{risks.map(r => <div className="mini-record" key={r.id}><span className="id-badge risk">{r.id}</span><b>{r.description}</b><small>{r.severity} · {r.status}</small></div>)}</Section></div>
   </div>
 }
@@ -721,13 +867,13 @@ function TaskDrawer({ task, data, onSave, onClose, onArchive, openTask }: { task
   const linkedMilestones = data.milestones.filter(item => item.linkedTaskIds.includes(draft.id))
   const history = data.history.filter(entry => entry.recordType === 'Task' && entry.recordId === draft.id).slice(0, 8)
   return <div className="drawer-backdrop" onMouseDown={event => { if (event.target === event.currentTarget) requestClose() }}><aside className="drawer" aria-modal="true" role="dialog" aria-labelledby="task-drawer-title"><header><div><span className="eyebrow">Task ID · {draft.id}</span><h2 id="task-drawer-title">{task.id ? 'Task details' : 'Add responsibility'}</h2></div><button onClick={requestClose} aria-label="Close task editor">×</button></header><div className="drawer-body">
-    <details className="drawer-section" open><summary>A. Overview</summary><div className="drawer-section-body"><label>Title<input required value={draft.title} onChange={event => patch({ title: event.target.value })}/></label><label>Description<textarea value={draft.description} onChange={event => patch({ description: event.target.value })}/></label><div className="form-grid"><label>Status<select value={draft.status} onChange={event => { const updated = taskWithRequestedStatus(draft, event.target.value as TaskStatus); if (updated) setDraft(updated) }}>{statuses.map(value => <option key={value}>{value}</option>)}</select></label><label>Priority<select value={draft.priority} onChange={event => patch({ priority: event.target.value as Task['priority'] })}><option>P0</option><option>P1</option><option>P2</option><option>P3</option></select></label><label>Workstream<select value={draft.workstreamId} onChange={event => patch({ workstreamId: event.target.value })}>{data.workstreams.map(item => <option value={item.id} key={item.id}>{item.name}</option>)}</select></label></div>{draft.status === 'Blocked' && <label className="blocker-field">Blocker reason <small>Required when newly marking a responsibility Blocked</small><textarea required value={draft.blockerReason} onChange={event => patch({ blockerReason: event.target.value })}/></label>}</div></details>
+    <details className="drawer-section" open><summary>A. Overview</summary><div className="drawer-section-body"><label>Title<input required value={draft.title} onChange={event => patch({ title: event.target.value })}/></label><label>Description<textarea value={draft.description} onChange={event => patch({ description: event.target.value })}/></label><div className="form-grid"><label>Status<StatusSelect value={draft.status} label={`Status for ${draft.id}`} onChange={status => { const updated = taskWithRequestedStatus(draft, status); if (updated) setDraft(updated) }}/></label><label>Priority<select value={draft.priority} onChange={event => patch({ priority: event.target.value as Task['priority'] })}><option>P0</option><option>P1</option><option>P2</option><option>P3</option></select></label><label>Workstream<select value={draft.workstreamId} onChange={event => patch({ workstreamId: event.target.value })}>{data.workstreams.map(item => <option value={item.id} key={item.id}>{item.name}</option>)}</select></label></div>{draft.status === 'Blocked' && <label className="blocker-field">Blocker reason <small>Required when newly marking a responsibility Blocked</small><textarea required value={draft.blockerReason} onChange={event => patch({ blockerReason: event.target.value })}/></label>}</div></details>
     <details className="drawer-section" open><summary>B. Ownership</summary><div className="drawer-section-body"><div className="form-grid"><label>PM role <HelpInfo glossaryKey="own"/><select value={draft.pmRole} onChange={event => patch({ pmRole: event.target.value as Task['pmRole'] })}><option>Own</option><option>Facilitate</option><option>Monitor</option></select></label><label>Accountable owner <HelpInfo glossaryKey="accountableOwner"/><input value={draft.owner} onChange={event => patch({ owner: event.target.value })}/></label><label>Accepted owner <HelpInfo glossaryKey="acceptedOwner"/><input value={draft.acceptedOwner} onChange={event => patch({ acceptedOwner: event.target.value })}/></label><label>Supporting partners<input value={draft.partners} onChange={event => patch({ partners: event.target.value })}/></label></div></div></details>
     <details className="drawer-section" open><summary>C. Schedule</summary><div className="drawer-section-body"><div className="form-grid"><label>Start date<input type="date" value={draft.startDate} onChange={event => patch({ startDate: event.target.value })}/></label><label>Original due date<input type="date" value={draft.dueDate} onChange={event => patch({ dueDate: event.target.value })}/></label><label>Revised due date<input type="date" value={draft.revisedDueDate} onChange={event => patch({ revisedDueDate: event.target.value })}/></label><label>Date confidence<select value={draft.dateConfidence} onChange={event => patch({ dateConfidence: event.target.value as Task['dateConfidence'] })}><option>Agreed target</option><option>Proposed</option><option>To be confirmed</option></select></label><label>Follow-up date<input type="date" value={draft.followUpDate} onChange={event => patch({ followUpDate: event.target.value })}/></label><label>Confirmed commitment <HelpInfo glossaryKey="confirmedCommitment"/><input type="date" value={draft.confirmedCommitmentDate} onChange={event => patch({ confirmedCommitmentDate: event.target.value })}/></label></div>{draft.status === 'Deferred' && <div className="deferral-fields"><label>Deferral reason <small>Required for new deferrals</small><textarea required value={draft.deferralReason} onChange={event => patch({ deferralReason: event.target.value })}/></label><div className="form-grid"><label>Deferred at<input type="date" value={draft.deferredAt} onChange={event => patch({ deferredAt: event.target.value })}/></label><label>Review date <HelpInfo glossaryKey="deferralReview"/><input type="date" value={draft.deferralReviewDate} onChange={event => patch({ deferralReviewDate: event.target.value })}/></label></div></div>}</div></details>
-    <details className="drawer-section" open><summary>D. Execution</summary><div className="drawer-section-body"><label>Definition of done <HelpInfo glossaryKey="definitionOfDone"/><textarea value={draft.definitionOfDone} onChange={event => patch({ definitionOfDone: event.target.value })}/></label><label>Next action<textarea value={draft.nextAction} onChange={event => patch({ nextAction: event.target.value })}/></label><label>Waiting on<input value={draft.waitingOn} onChange={event => patch({ waitingOn: event.target.value })}/></label><label>Notes<textarea value={draft.notes} onChange={event => patch({ notes: event.target.value })}/></label></div></details>
+    <details className="drawer-section" open><summary>D. Execution</summary><div className="drawer-section-body"><label>Definition of completion <HelpInfo glossaryKey="definitionOfDone"/><textarea value={draft.definitionOfDone} onChange={event => patch({ definitionOfDone: event.target.value })}/></label><label>Next action<textarea value={draft.nextAction} onChange={event => patch({ nextAction: event.target.value })}/></label><label>Waiting on<input value={draft.waitingOn} onChange={event => patch({ waitingOn: event.target.value })}/></label><label>Notes<textarea value={draft.notes} onChange={event => patch({ notes: event.target.value })}/></label></div></details>
     <details className="drawer-section" open><summary>E. Dependencies and evidence</summary><div className="drawer-section-body"><label>Prerequisite task IDs <small>Stable IDs remain the source of relationship integrity</small><input value={draft.dependencyIds.join(', ')} onChange={event => patch({ dependencyIds: event.target.value.split(',').map(value => value.trim()).filter(Boolean) })}/></label><div className="linked-records"><b>Prerequisites</b>{prerequisites.length ? prerequisites.map(item => <DependencyLink task={item} openTask={openTask} state={item.status === 'Done' ? 'satisfied' : 'outstanding'} key={item.id}/>) : <span>None recorded</span>}<b>Downstream tasks</b>{downstream.length ? downstream.map(item => <DependencyLink task={item} openTask={openTask} key={item.id}/>) : <span>None recorded</span>}<b>Linked milestones</b>{linkedMilestones.length ? linkedMilestones.map(item => <span className="linked-milestone" key={item.id}>{item.title}<small>{item.id} · {formatDate(item.date)}</small></span>) : <span>None recorded</span>}</div><label>Evidence or reference link<input type="url" value={draft.evidenceLink} onChange={event => patch({ evidenceLink: event.target.value })} placeholder="https://"/></label></div></details>
-    <details className="drawer-section"><summary>F. Record information</summary><div className="drawer-section-body"><div className="task-audit"><span><small>Last updated</small><b>{formatDate(draft.lastUpdated)}</b></span><span><small>Completion date</small><b>{draft.completionDate ? formatDate(draft.completionDate) : 'Not completed'}</b></span></div><div className="drawer-history">{history.length ? history.map(entry => <div key={entry.id}><small>{new Date(entry.timestamp).toLocaleString()}</small><b>{entry.field}</b><span>{String(entry.previousValue ?? '')} → {String(entry.newValue ?? '')}</span></div>) : <Empty>No local activity history for this responsibility.</Empty>}</div></div></details>
-  </div><footer><button className="text-danger drawer-archive" onClick={() => { if (confirm(`Archive ${draft.id}: ${draft.title}?`)) onArchive(draft) }}>Archive</button><button className="secondary" onClick={() => setDraft(current => current.status === 'Done' ? toggleTaskCompletion(current) : withTaskStatus(current, 'Done'))}>{draft.status === 'Done' ? 'Undo completion' : 'Mark complete'}</button><button className="secondary" onClick={requestClose}>Cancel</button><button className="primary" disabled={!draft.title.trim()} onClick={() => onSave({ ...draft, lastUpdated: todayIso(), completionDate: draft.status === 'Done' ? (draft.completionDate ?? todayIso()) : null })}>Save changes</button></footer></aside></div>
+    <details className="drawer-section"><summary>F. Record information</summary><div className="drawer-section-body"><div className="task-audit"><span><small>Last updated</small><b>{formatDate(draft.lastUpdated)}</b></span><span><small>Completion date</small><b>{draft.completionDate ? formatDate(draft.completionDate) : 'Not completed'}</b></span></div><div className="drawer-history">{history.length ? history.map(entry => <div key={entry.id}><small>{new Date(entry.timestamp).toLocaleString()}</small><b>{entry.field}</b><span>{statusLabel(String(entry.previousValue ?? ''))} → {statusLabel(String(entry.newValue ?? ''))}</span></div>) : <Empty>No local activity history for this responsibility.</Empty>}</div></div></details>
+  </div><footer><button className="text-danger drawer-archive" onClick={() => { if (confirm(`Archive ${draft.id}: ${draft.title}?`)) onArchive(draft) }}>Archive</button><button className="secondary" onClick={() => setDraft(current => current.status === 'Done' ? toggleTaskCompletion(current) : withTaskStatus(current, 'Done'))}>{draft.status === 'Done' ? 'Undo completion' : 'Mark completed'}</button><button className="secondary" onClick={requestClose}>Cancel</button><button className="primary" disabled={!draft.title.trim()} onClick={() => onSave({ ...draft, lastUpdated: todayIso(), completionDate: draft.status === 'Done' ? (draft.completionDate ?? todayIso()) : null })}>Save changes</button></footer></aside></div>
 }
 
 function quickViewTasks(data: AppData, quickView: string) {
@@ -826,6 +972,7 @@ export default function App() {
   const loaded = useMemo(loadData, [])
   const [data, setData] = useState<AppData>(loaded.data)
   const [view, setView] = useState<ViewId>('command')
+  const [timelineTarget, setTimelineTarget] = useState<string | null>(null)
   const [editing, setEditing] = useState<Task | null>(null)
   const [taskQuickView, setTaskQuickView] = useState('all')
   const [governanceTab, setGovernanceTab] = useState('decisions')
@@ -836,7 +983,7 @@ export default function App() {
   const [helpOpen, setHelpOpen] = useState(!loaded.data.preferences.welcomeDismissed)
   const [saveError, setSaveError] = useState('')
   const historyBaseline = useRef<AppData>(loaded.data)
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!loaded.persistent) return
     try {
       setMetadata(saveAppData(data))
@@ -891,6 +1038,7 @@ export default function App() {
     setEditing(null); setNotice(`${task.id} saved across all views.`)
   }
   const openTaskView = (quickView: string) => { setTaskQuickView(quickView); setView('tasks') }
+  const focusTimeline = (milestoneId: string | null) => { setTimelineTarget(milestoneId); setView('timeline') }
   const archiveTask = (task: Task) => {
     try {
       setSnapshots(createRecoverySnapshot(`Before archiving task ${task.id}`, data))
@@ -910,8 +1058,8 @@ export default function App() {
       setNotice(`${risk.id} was not archived because a recovery snapshot could not be created: ${error instanceof Error ? error.message : 'browser storage is unavailable'}.`)
     }
   }
-  const page = view === 'command' ? <CommandCenter data={data} setData={setData} openTask={setEditing} setView={setView} openTaskView={openTaskView}/>
-    : view === 'timeline' ? <Timeline data={data} setData={setData} openTask={setEditing}/>
+  const page = view === 'command' ? <CommandCenter data={data} setData={setData} openTask={setEditing} setView={setView} openTaskView={openTaskView} focusTimeline={focusTimeline}/>
+    : view === 'timeline' ? <Timeline data={data} setData={setData} openTask={setEditing} targetId={timelineTarget}/>
     : view === 'weekly' ? <Weekly data={data} setData={setData} openTask={setEditing}/>
     : view === 'tasks' ? <TaskRegister data={data} setData={setData} openTask={setEditing} addTask={openAdd} quickView={taskQuickView} setQuickView={setTaskQuickView}/>
     : view === 'decisions' ? <DecisionsView data={data} setData={setData} openTask={setEditing} activeTab={governanceTab} setActiveTab={setGovernanceTab}/>

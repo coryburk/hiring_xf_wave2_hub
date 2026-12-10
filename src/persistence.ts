@@ -56,6 +56,7 @@ export function writeStorageMetadata(metadata: StorageMetadata) {
 export function saveAppData(data: AppData) {
   const serialized = JSON.stringify(data)
   localStorage.setItem(STORAGE_KEY, serialized)
+  if (localStorage.getItem(STORAGE_KEY) !== serialized) throw new Error('Saved workspace verification failed')
   const metadata = { ...readStorageMetadata(), lastSuccessfulSave: new Date().toISOString() }
   writeStorageMetadata(metadata)
   return metadata

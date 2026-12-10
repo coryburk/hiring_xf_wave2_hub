@@ -198,6 +198,14 @@ export const initialData: AppData = {
   risks,
   readiness,
   coverage,
-  preferences: { selectedWeek: currentWeekIndex(), workstreamFilter: 'all', upcomingCriticalExpanded: true, priorCompletedExpanded: false, welcomeDismissed: false },
+  preferences: {
+    selectedWeek: currentWeekIndex(),
+    workstreamFilter: 'all',
+    upcomingCriticalExpanded: true,
+    priorCompletedExpanded: false,
+    welcomeDismissed: false,
+    timelineMode: 'strategic',
+    timelineExpandedWorkstreams: workstreams.map(workstream => workstream.id),
+  },
   history: [],
 }

@@ -145,6 +145,8 @@ export interface Preferences {
   upcomingCriticalExpanded: boolean
   priorCompletedExpanded: boolean
   welcomeDismissed: boolean
+  timelineMode: 'strategic' | 'detailed'
+  timelineExpandedWorkstreams: string[]
 }
 
 export interface ChangeHistoryEntry {
