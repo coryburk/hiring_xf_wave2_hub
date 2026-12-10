@@ -279,6 +279,9 @@ dd { margin: 0; color: #475569; font-size: 9px; line-height: 1.35; }
 .focus-title { min-width: 0; display: grid; gap: 4px; border: 0; background: transparent; color: inherit; text-align: left; }
 .focus-title b { font-size: 14px; line-height: 1.3; }
 .focus-title small { color: var(--muted); font-size: 11px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.next-action-context, .blocker-context { display: block; margin-top: 2px; font-size: 10px; line-height: 1.4; }
+.next-action-context { color: #1e40af; }
+.blocker-context { width: fit-content; padding: 4px 7px; border-left: 3px solid var(--red); border-radius: 4px; color: #991b1b; background: #fef2f2; font-weight: 700; }
 .focus-row select { min-height: 34px; border: 1px solid #cbd5e1; border-radius: 7px; background: white; color: #334155; padding: 0 7px; font-size: 11px; }
 .action-state { border-radius: 999px; padding: 5px 8px; font-size: 10px; font-weight: 750; white-space: nowrap; }
 .action-state.ready { color: #166534; background: #dcfce7; }
@@ -312,9 +315,20 @@ dd { margin: 0; color: #475569; font-size: 9px; line-height: 1.35; }
 .meeting-preview { margin: 12px 0 0; padding: 13px; max-height: 180px; overflow: auto; white-space: pre-wrap; color: #475569; background: #f8fafc; border: 1px solid var(--line); border-radius: 8px; font: 11px/1.55 ui-monospace, SFMono-Regular, Menlo, monospace; }
 .register-views { padding: 6px; }
 .compact-register table { min-width: 1120px; }
+.compact-register table.with-context { min-width: 1420px; }
 .compact-register th, .compact-register td { vertical-align: middle; }
 .compact-register td { font-size: 11px; }
 .ready-note { color: #166534; font-size: 10px; font-weight: 700; }
+.register-actions { display: flex; align-items: center; gap: 8px; }
+.execution-context-column { width: 280px; max-width: 320px; }
+.execution-context-cell { display: grid; gap: 6px; min-width: 220px; }
+.context-line { display: grid; gap: 2px; color: #475569; font-size: 9px; line-height: 1.4; overflow-wrap: anywhere; }
+.context-line b, .context-prerequisites > b { color: #64748b; font-size: 8px; text-transform: uppercase; letter-spacing: .04em; }
+.context-line.blocker { padding: 6px 7px; border-left: 3px solid var(--red); border-radius: 4px; color: #991b1b; background: #fef2f2; }
+.execution-context-cell details summary { cursor: pointer; color: var(--blue); font-size: 9px; font-weight: 750; }
+.execution-context-cell details > div, .context-prerequisites { display: grid; gap: 5px; margin-top: 5px; }
+.context-empty { color: #94a3b8; font-size: 9px; }
+.context-open { width: fit-content; border: 0; padding: 0; color: var(--blue); background: transparent; font-size: 9px; font-weight: 750; }
 .focus-section + .focus-section { margin-top: 16px; padding-top: 14px; border-top: 1px solid var(--line); }
 .focus-section > h3 { display: flex; align-items: center; gap: 7px; margin: 0 0 5px; font-size: 12px; text-transform: uppercase; letter-spacing: .045em; color: #475569; }
 .focus-section > h3 span { border-radius: 999px; padding: 2px 7px; background: #e2e8f0; font-size: 9px; }
@@ -421,6 +435,10 @@ dd { margin: 0; color: #475569; font-size: 9px; line-height: 1.35; }
 .progress-task:first-child { border-top: 0; }
 .progress-task > button:first-child { border: 0; background: transparent; color: inherit; padding: 7px 0; text-align: left; }
 .progress-detail { color: #64748b; font-size: 9px; line-height: 1.35; }
+.deferral-context { display: grid; grid-template-columns: 1fr 1fr; gap: 7px 12px; min-width: 300px; }
+.deferral-context > span { display: grid; gap: 2px; color: #475569; font-size: 9px; }
+.deferral-context b { color: #64748b; font-size: 8px; text-transform: uppercase; letter-spacing: .04em; }
+.blocker-field { padding: 11px; border: 1px solid #fecaca; border-radius: 8px; background: #fef2f2; }
 .prior-completed-tools { display: flex; align-items: center; flex-wrap: wrap; gap: 7px; padding-block: 8px !important; }
 .prior-completed-tools select, .inline-filter select { min-height: 34px; border: 1px solid #cbd5e1; border-radius: 7px; background: white; padding: 0 8px; color: #334155; font-size: 10px; }
 .focus-section > summary { cursor: pointer; list-style: none; }
@@ -549,6 +567,7 @@ dd { margin: 0; color: #475569; font-size: 9px; line-height: 1.35; }
   .readiness-decision h3, .readiness-decision p { grid-column: auto; }
   .progress-task { grid-template-columns: 1fr auto; }
   .progress-detail { grid-column: 1; }
+  .deferral-context { grid-template-columns: 1fr; min-width: 0; }
   .help-role-grid { grid-template-columns: 1fr; }
 }
 

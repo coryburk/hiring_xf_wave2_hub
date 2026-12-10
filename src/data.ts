@@ -38,6 +38,7 @@ const task = (input: Pick<Task, 'id' | 'title' | 'workstreamId' | 'priority' | '
   dependencyIds: [],
   notes: '',
   nextAction: '',
+  blockerReason: '',
   followUpDate: '',
   waitingOn: '',
   evidenceLink: '',

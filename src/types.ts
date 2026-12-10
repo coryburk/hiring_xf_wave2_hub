@@ -31,6 +31,7 @@ export interface Task {
   dependencyIds: string[]
   notes: string
   nextAction: string
+  blockerReason: string
   followUpDate: string
   waitingOn: string
   evidenceLink: string

@@ -121,7 +121,7 @@ export function escapeCsv(value: unknown) {
 }
 
 export function tasksToCsv(tasks: Task[], referenceTasks: Task[] = tasks) {
-  const keys: (keyof Task)[] = ['id', 'title', 'description', 'workstreamId', 'priority', 'pmRole', 'owner', 'partners', 'startDate', 'dueDate', 'revisedDueDate', 'dateConfidence', 'status', 'deferredAt', 'deferralReason', 'deferralReviewDate', 'definitionOfDone', 'dependencyIds', 'notes', 'nextAction', 'followUpDate', 'waitingOn', 'evidenceLink', 'acceptedOwner', 'confirmedCommitmentDate', 'lastUpdated', 'completionDate']
+  const keys: (keyof Task)[] = ['id', 'title', 'description', 'workstreamId', 'priority', 'pmRole', 'owner', 'partners', 'startDate', 'dueDate', 'revisedDueDate', 'dateConfidence', 'status', 'blockerReason', 'deferredAt', 'deferralReason', 'deferralReviewDate', 'definitionOfDone', 'dependencyIds', 'notes', 'nextAction', 'followUpDate', 'waitingOn', 'evidenceLink', 'acceptedOwner', 'confirmedCommitmentDate', 'lastUpdated', 'completionDate']
   const headers = [...keys, 'dependencyTitles']
   return [headers.join(','), ...tasks.map(task => [
     ...keys.map(key => escapeCsv(Array.isArray(task[key]) ? (task[key] as string[]).join('; ') : task[key])),

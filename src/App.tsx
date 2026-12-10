@@ -27,6 +27,7 @@ function normalizePhase3Task(task: Task): Task {
     ...task,
     notes: task.id === 'T01' && task.notes === 'Phase 2 synchronization validation.' ? '' : task.notes,
     nextAction: task.nextAction ?? '',
+    blockerReason: task.blockerReason ?? '',
     followUpDate: task.followUpDate ?? '',
     waitingOn: task.waitingOn ?? '',
     evidenceLink: task.evidenceLink ?? '',
@@ -229,6 +230,36 @@ function DependencySummary({ task, tasks, openTask }: { task: Task; tasks: Task[
   return <details className="dependency-expander"><summary>{outstanding.length + missing.length} outstanding prerequisites</summary><div>{outstanding.map(item => <DependencyLink task={item} openTask={openTask} state="outstanding" key={item.id}/>)}{missing.map(id => <span className="missing-link" key={id}>Missing reference: {id}</span>)}</div></details>
 }
 
+function ExecutionContext({ task, tasks, openTask }: { task: Task; tasks: Task[]; openTask: (task: Task) => void }) {
+  const lines: { label: string; value: string }[] = []
+  if (task.status === 'In progress') {
+    if (task.nextAction) lines.push({ label: 'Next action', value: task.nextAction })
+    else if (task.notes) lines.push({ label: 'Notes', value: task.notes })
+  } else if (task.status === 'Blocked') {
+    if (task.blockerReason) lines.push({ label: 'Blocker', value: task.blockerReason })
+    if (task.waitingOn) lines.push({ label: 'Waiting on', value: task.waitingOn })
+    if (task.nextAction) lines.push({ label: 'Required resolution', value: task.nextAction })
+    else if (!task.blockerReason && task.notes) lines.push({ label: 'Notes', value: task.notes })
+  } else if (task.status === 'Deferred') {
+    if (task.deferralReason) lines.push({ label: 'Deferral reason', value: task.deferralReason })
+    if (task.deferralReviewDate) lines.push({ label: 'Review date', value: formatDate(task.deferralReviewDate) })
+  } else if (task.status === 'Done') {
+    if (task.notes) lines.push({ label: 'Completion summary', value: task.notes })
+    if (task.evidenceLink) lines.push({ label: 'Evidence', value: task.evidenceLink })
+  } else if (task.status === 'Not started' && task.nextAction) {
+    lines.push({ label: 'Next action', value: task.nextAction })
+  } else if (task.status === 'Not verified') {
+    lines.push({ label: 'Status', value: 'Status confirmation required' })
+  }
+  const outstanding = task.dependencyIds.map(id => tasks.find(item => item.id === id)).filter((item): item is Task => Boolean(item && item.status !== 'Done'))
+  return <div className="execution-context-cell">
+    {lines.slice(0, 1).map(line => <span className={line.label === 'Blocker' ? 'context-line blocker' : 'context-line'} key={line.label}><b>{line.label}</b>{line.value}</span>)}
+    {(lines.length > 1 || outstanding.length > 0) && <details><summary>More context</summary><div>{lines.slice(1).map(line => <span className="context-line" key={line.label}><b>{line.label}</b>{line.value}</span>)}{outstanding.length > 0 && <span className="context-prerequisites"><b>Outstanding prerequisites</b>{outstanding.map(item => <DependencyLink task={item} openTask={openTask} state="outstanding" key={item.id}/>)}</span>}</div></details>}
+    {!lines.length && !outstanding.length && <span className="context-empty">No execution context recorded.</span>}
+    <button className="context-open" onClick={() => openTask(task)}>Open details</button>
+  </div>
+}
+
 function HelpDrawer({ onClose }: { onClose: () => void }) {
   const [query, setQuery] = useState('')
   const entries = Object.entries(glossary).filter(([, item]) => `${item.term} ${item.definition}`.toLowerCase().includes(query.toLowerCase()))
@@ -258,11 +289,17 @@ function Kpi({ tone, label, helpKey, value, detail, onClick, children }: { tone:
 }
 
 function taskWithRequestedStatus(task: Task, status: TaskStatus): Task | null {
-  if (status !== 'Deferred' || task.status === 'Deferred') return withTaskStatus(task, status)
-  const reason = window.prompt('Deferral reason (required)')
-  if (!reason?.trim()) return null
-  const reviewDate = window.prompt('Optional deferral review date (YYYY-MM-DD)', task.deferralReviewDate)
-  return { ...withTaskStatus(task, status), deferralReason: reason.trim(), deferralReviewDate: reviewDate?.trim() ?? '' }
+  if (status === 'Blocked' && task.status !== 'Blocked') {
+    const reason = window.prompt('Blocker reason (required)')
+    return reason?.trim() ? { ...withTaskStatus(task, status), blockerReason: reason.trim() } : null
+  }
+  if (status === 'Deferred' && task.status !== 'Deferred') {
+    const reason = window.prompt('Deferral reason (required)')
+    if (!reason?.trim()) return null
+    const reviewDate = window.prompt('Optional deferral review date (YYYY-MM-DD)', task.deferralReviewDate)
+    return { ...withTaskStatus(task, status), deferralReason: reason.trim(), deferralReviewDate: reviewDate?.trim() ?? '' }
+  }
+  return withTaskStatus(task, status)
 }
 
 function calendarWeek(date = todayIso()) {
@@ -287,7 +324,7 @@ function ExecutionProgress({ data, setData, openTask, openTaskView }: { data: Ap
   return <Section title="Execution Progress" eyebrow={`${completedThisWeek.length} completed this week · ${deferred.length} deferred`} helpKey="executionProgress">
     <div className="progress-sections">
       <details open><summary>Completed This Week <span>{completedThisWeek.length}</span><HelpInfo glossaryKey="completedThisWeek"/></summary><div>{completedThisWeek.length ? completedThisWeek.slice(0, 5).map(task => row(task, `Completed ${formatDate(task.completionDate!)}`, <button className="link-button" onClick={() => setData(current => ({ ...current, tasks: current.tasks.map(item => item.id === task.id ? toggleTaskCompletion(item) : item) }))}>Undo completion</button>)) : <Empty>No responsibilities have been completed during the current week.</Empty>}</div></details>
-      <details open><summary>Deferred Responsibilities <span>{deferred.length}</span><HelpInfo glossaryKey="deferred"/></summary><div>{deferred.length ? deferred.slice(0, 5).map(task => row(task, <>{task.deferralReason || 'Reason not recorded for existing deferral'} · Original due {formatDate(task.dueDate)}{task.deferralReviewDate ? ` · Review ${formatDate(task.deferralReviewDate)}` : ''}</>, <button className="link-button" onClick={() => setData(current => ({ ...current, tasks: current.tasks.map(item => item.id === task.id ? withTaskStatus(item, item.previousStatus && !['Done', 'Deferred'].includes(item.previousStatus) ? item.previousStatus : 'In progress') : item) }))}>Resume</button>)) : <Empty>No deferred responsibilities recorded.</Empty>}</div></details>
+      <details open><summary>Deferred Responsibilities <span>{deferred.length}</span><HelpInfo glossaryKey="deferred"/></summary><div>{deferred.length ? deferred.slice(0, 5).map(task => row(task, <span className="deferral-context"><span><b>Reason</b>{task.deferralReason || 'Not recorded for this existing deferral'}</span><span><b>Original due date</b>{formatDate(task.dueDate)}</span><span><b>Review date</b>{task.deferralReviewDate ? formatDate(task.deferralReviewDate) : 'Not established'}</span>{task.revisedDueDate && <span><b>Revised due date</b>{formatDate(task.revisedDueDate)}</span>}</span>, <button className="link-button" onClick={() => setData(current => ({ ...current, tasks: current.tasks.map(item => item.id === task.id ? withTaskStatus(item, item.previousStatus && !['Done', 'Deferred'].includes(item.previousStatus) ? item.previousStatus : 'In progress') : item) }))}>Resume</button>)) : <Empty>No deferred responsibilities recorded.</Empty>}</div></details>
       <details open={data.preferences.priorCompletedExpanded} onToggle={event => { const open = event.currentTarget.open; setData(current => ({ ...current, preferences: { ...current.preferences, priorCompletedExpanded: open } })) }}><summary>Completed in Prior Weeks <span>{prior.length}</span><HelpInfo glossaryKey="priorCompleted"/></summary><div className="prior-completed-tools"><select aria-label="Filter completed by month" value={priorWeek} onChange={event => setPriorWeek(event.target.value)}><option value="all">All completion months</option>{weeksAvailable.map(value => <option value={value} key={value}>{value}</option>)}</select><select aria-label="Filter completed by workstream" value={priorWorkstream} onChange={event => setPriorWorkstream(event.target.value)}><option value="all">All workstreams</option>{data.workstreams.map(item => <option value={item.id} key={item.id}>{item.name}</option>)}</select><button className="secondary" onClick={() => openTaskView('completed')}>View All Completed</button></div><div>{filteredPrior.slice(0, 5).map(task => row(task, `Completed ${formatDate(task.completionDate!)}`))}{!filteredPrior.length && <Empty>No completed responsibilities match these historical filters.</Empty>}</div></details>
     </div>
   </Section>
@@ -295,6 +332,8 @@ function ExecutionProgress({ data, setData, openTask, openTaskView }: { data: Ap
 
 function CommandCenter({ data, setData, openTask, setView, openTaskView }: { data: AppData; setData: React.Dispatch<React.SetStateAction<AppData>>; openTask: (task: Task) => void; setView: (v: ViewId) => void; openTaskView: (view: string) => void }) {
   const m = metrics(data)
+  const nonArchivedCount = data.tasks.filter(task => !task.archived).length
+  const deferredCount = data.tasks.filter(task => !task.archived && task.status === 'Deferred').length
   const today = todayIso()
   const nearTerm = new Date(`${today}T12:00:00`)
   nearTerm.setDate(nearTerm.getDate() + 7)
@@ -336,14 +375,14 @@ function CommandCenter({ data, setData, openTask, setView, openTaskView }: { dat
   const focusRows = (tasks: Task[], state: 'ready' | 'waiting') => tasks.length ? tasks.map(task => { const prerequisiteTitles = task.dependencyIds.map(id => data.tasks.find(item => item.id === id)).filter((item): item is Task => Boolean(item && item.status !== 'Done')).map(item => item.title); return <div className="focus-row" key={task.id}>
     <input aria-label={`Mark ${task.title} complete`} type="checkbox" checked={task.status === 'Done'} onChange={() => toggle(task.id)}/>
     <span className={`priority ${task.priority}`}>{task.priority}</span>
-    <button className="focus-title" onClick={() => openTask(task)}><b>{task.title}</b><small>{task.id} · Due {formatDate(task.dueDate)} · {task.pmRole} · {task.owner}{task.nextAction ? ` · Next: ${task.nextAction}` : ''}{prerequisiteTitles.length ? ` · Waiting on: ${prerequisiteTitles.join(', ')}` : task.waitingOn ? ` · Waiting on: ${task.waitingOn}` : ''}</small></button>
+    <button className="focus-title" onClick={() => openTask(task)}><b>{task.title}</b><small>{task.id} · Due {formatDate(task.dueDate)} · {task.pmRole} · {task.owner}{prerequisiteTitles.length ? ` · Waiting on: ${prerequisiteTitles.join(', ')}` : task.waitingOn ? ` · Waiting on: ${task.waitingOn}` : ''}</small>{task.status === 'Blocked' && <span className="blocker-context">Blocker: {task.blockerReason || task.waitingOn || task.notes || 'Reason not recorded'}</span>}{task.nextAction && <span className="next-action-context">Next action: {task.nextAction}</span>}</button>
     <span className={`action-state ${task.status === 'Blocked' ? 'blocked' : state}`}>{task.status === 'Blocked' ? 'PM intervention' : state === 'waiting' ? 'Waiting on prerequisite' : 'Ready to act'}</span>
     <select aria-label={`Status for ${task.id}`} value={task.status} onChange={event => updateStatus(task.id, event.target.value as TaskStatus)}>{statuses.map(status => <option key={status}>{status}</option>)}</select>
   </div> }) : <Empty>{state === 'ready' ? 'No responsibilities match the immediate focus rules. Review upcoming milestones.' : 'No stakeholder follow-ups or outstanding prerequisites require near-term attention.'}</Empty>
   return <div className="page-stack">
     <PageHeader eyebrow="Personal execution workspace" title="Command Center" purpose="Identify what requires your attention, what is at risk and what comes next." action={<div className="as-of">Planning horizon<br/><strong>Dec 7, 2026 – Jan 31, 2027</strong></div>}/>
     <div className="kpi-grid">
-      <Kpi tone="blue" label="Responsibilities" helpKey="responsibilities" value={m.total} detail={`${m.unverified} not verified`} onClick={() => openTaskView('all')}/>
+      <Kpi tone="blue" label="Active Responsibilities" helpKey="responsibilities" value={m.total} detail={`${nonArchivedCount} total non-archived · ${deferredCount} deferred · ${m.unverified} not verified`} onClick={() => openTaskView('all')}/>
       <Kpi tone="teal" label="Completion" helpKey="overallCompletion" value={`${m.done} / ${m.total}`} detail={`${m.completion}% overall · ${m.reviewedCompletion == null ? 'Unverified' : `${m.reviewedCompletion}% reviewed (${m.reviewed})`}`} onClick={() => openTaskView('completed')}/>
       <Kpi tone="amber" label="Critical Path" helpKey="criticalPath" value={m.critical} detail="Outstanding P0 responsibilities" onClick={() => openTaskView('critical')}/>
       <Kpi tone="red" label="Overdue and Blocked" helpKey="overdue" onClick={() => openTaskView('overdueBlocked')}><div className="split-kpi"><span><b>{m.overdue}</b><small>Overdue</small></span><span><b>{m.blocked}</b><small>Blocked</small></span></div></Kpi>
@@ -515,6 +554,7 @@ function Weekly({ data, setData, openTask }: { data: AppData; setData: React.Dis
 }
 
 function TaskRegister({ data, setData, openTask, addTask, quickView, setQuickView }: { data: AppData; setData: React.Dispatch<React.SetStateAction<AppData>>; openTask: (t: Task) => void; addTask: () => void; quickView: string; setQuickView: (value: string) => void }) {
+  const [showContext, setShowContext] = useState(true)
   const [search, setSearch] = useState('')
   const [status, setStatus] = useState('all')
   const [role, setRole] = useState('all')
@@ -547,11 +587,11 @@ function TaskRegister({ data, setData, openTask, addTask, quickView, setQuickVie
   const clearFilters = () => { setSearch(''); setStatus('all'); setRole('all'); setWorkstream('all'); setPriority('all'); setDueFilter('all'); setSort('priority'); setQuickView('all') }
   const activeFilterCount = [search, status, role, workstream, priority, dueFilter].filter((value, index) => index === 0 ? Boolean(value) : value !== 'all').length + (sort !== 'priority' ? 1 : 0) + (quickView !== 'all' ? 1 : 0)
   return <div className="page-stack">
-    <PageHeader eyebrow="Single source of personal execution data" title="Master Task Register" purpose="Manage responsibilities, ownership, deadlines and execution details." action={<button className="primary" onClick={addTask}>+ Add task</button>}/>
+    <PageHeader eyebrow="Single source of personal execution data" title="Master Task Register" purpose="Manage responsibilities, ownership, deadlines and execution details." action={<div className="register-actions"><button className="secondary" aria-pressed={showContext} onClick={() => setShowContext(value => !value)}>{showContext ? 'Hide' : 'Show'} Execution Context</button><button className="primary" onClick={addTask}>+ Add task</button></div>}/>
     <div className="quick-filters register-views" aria-label="Saved task views">{[['all','All responsibilities'],['own','My deliverables'],['critical','Critical path'],['week','Due this week'],['waiting','Waiting on others'],['unverified','Unverified responsibilities'],['completed','Completed']].map(([value, label]) => <button className={quickView === value ? 'active' : ''} key={value} onClick={() => setQuickView(value)}>{label}</button>)}</div>
     <div className="filterbar"><label className="search"><span>Search</span><input aria-label="Search task register" value={search} onChange={event => setSearch(event.target.value)} placeholder="ID, title, owner..." /></label><label>Priority<select value={priority} onChange={event => setPriority(event.target.value)}><option value="all">All priorities</option><option>P0</option><option>P1</option><option>P2</option><option>P3</option></select></label><label>Workstream<select value={workstream} onChange={event => setWorkstream(event.target.value)}><option value="all">All workstreams</option>{data.workstreams.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}</select></label><label>PM role<select value={role} onChange={event => setRole(event.target.value)}><option value="all">All roles</option><option>Own</option><option>Facilitate</option><option>Monitor</option></select></label><label>Status<select value={status} onChange={event => setStatus(event.target.value)}><option value="all">All statuses</option>{statuses.map(item => <option key={item}>{item}</option>)}</select></label><label>Due date<select value={dueFilter} onChange={event => setDueFilter(event.target.value)}><option value="all">Any due date</option><option value="overdue">Overdue</option><option value="today">Due today</option><option value="week">Selected week</option><option value="future">Future</option></select></label><label>Sort<select value={sort} onChange={event => setSort(event.target.value)}><option value="priority">Priority</option><option value="due">Due date</option></select></label><button className="secondary" onClick={clearFilters}>Clear filters{activeFilterCount ? ` (${activeFilterCount})` : ''}</button><button className="secondary export-filtered" onClick={() => download('pm-task-register-filtered.csv', tasksToCsv(filtered, data.tasks), 'text/csv')}>Export filtered CSV</button></div>
     <div className="filter-summary"><b>{filtered.length}</b> responsibilities shown · <b>{activeFilterCount}</b> active filters · {data.tasks.filter(t => t.archived).length} archived</div>
-    <div className="table-panel compact-register"><div className="table-scroll"><table><thead><tr><th>Done</th><th>Priority</th><th>Task</th><th>Workstream</th><th>PM role</th><th>Accountable owner</th><th>Due date</th><th>Status</th><th>Dependencies <HelpInfo glossaryKey="waitingPrerequisite"/></th></tr></thead><tbody>{filtered.map(task => <tr key={task.id}><td><input aria-label={`Mark ${task.title} complete`} type="checkbox" checked={task.status === 'Done'} onChange={() => toggle(task.id)}/></td><td><span className={`priority ${task.priority}`}>{task.priority}</span></td><td><button className="title-link" onClick={() => openTask(task)}>{task.title}</button><small>{task.id} · {task.dateConfidence}</small></td><td>{data.workstreams.find(item => item.id === task.workstreamId)?.name}</td><td>{task.pmRole}</td><td>{task.owner}</td><td><span className={isOverdue(task) ? 'overdue' : ''}>{formatDate(task.dueDate)}</span></td><td><StatusPill value={task.status}/></td><td><DependencySummary task={task} tasks={data.tasks} openTask={openTask}/></td></tr>)}</tbody></table></div>{!filtered.length && <div className="table-empty">No tasks match the selected filters. <button className="link-button" onClick={clearFilters}>Clear Filters</button></div>}</div>
+    <div className="table-panel compact-register"><div className="table-scroll"><table className={showContext ? 'with-context' : ''}><thead><tr><th>Done</th><th>Priority</th><th>Task</th><th>Workstream</th><th>PM role</th><th>Accountable owner</th><th>Due date</th><th>Status</th><th>Dependencies <HelpInfo glossaryKey="waitingPrerequisite"/></th>{showContext && <th>Execution Context</th>}</tr></thead><tbody>{filtered.map(task => <tr key={task.id}><td><input aria-label={`Mark ${task.title} complete`} type="checkbox" checked={task.status === 'Done'} onChange={() => toggle(task.id)}/></td><td><span className={`priority ${task.priority}`}>{task.priority}</span></td><td><button className="title-link" onClick={() => openTask(task)}>{task.title}</button><small>{task.id} · {task.dateConfidence}</small></td><td>{data.workstreams.find(item => item.id === task.workstreamId)?.name}</td><td>{task.pmRole}</td><td>{task.owner}</td><td><span className={isOverdue(task) ? 'overdue' : ''}>{formatDate(task.dueDate)}</span></td><td><StatusPill value={task.status}/></td><td><DependencySummary task={task} tasks={data.tasks} openTask={openTask}/></td>{showContext && <td className="execution-context-column"><ExecutionContext task={task} tasks={data.tasks} openTask={openTask}/></td>}</tr>)}</tbody></table></div>{!filtered.length && <div className="table-empty">No tasks match the selected filters. <button className="link-button" onClick={clearFilters}>Clear Filters</button></div>}</div>
   </div>
 }
 
@@ -633,7 +673,7 @@ function TaskDrawer({ task, data, onSave, onClose, onArchive, openTask }: { task
   const linkedMilestones = data.milestones.filter(item => item.linkedTaskIds.includes(draft.id))
   const history = data.history.filter(entry => entry.recordType === 'Task' && entry.recordId === draft.id).slice(0, 8)
   return <div className="drawer-backdrop" onMouseDown={event => { if (event.target === event.currentTarget) requestClose() }}><aside className="drawer" aria-modal="true" role="dialog" aria-labelledby="task-drawer-title"><header><div><span className="eyebrow">Task ID · {draft.id}</span><h2 id="task-drawer-title">{task.id ? 'Task details' : 'Add responsibility'}</h2></div><button onClick={requestClose} aria-label="Close task editor">×</button></header><div className="drawer-body">
-    <details className="drawer-section" open><summary>A. Overview</summary><div className="drawer-section-body"><label>Title<input required value={draft.title} onChange={event => patch({ title: event.target.value })}/></label><label>Description<textarea value={draft.description} onChange={event => patch({ description: event.target.value })}/></label><div className="form-grid"><label>Status<select value={draft.status} onChange={event => patch({ status: event.target.value as TaskStatus })}>{statuses.map(value => <option key={value}>{value}</option>)}</select></label><label>Priority<select value={draft.priority} onChange={event => patch({ priority: event.target.value as Task['priority'] })}><option>P0</option><option>P1</option><option>P2</option><option>P3</option></select></label><label>Workstream<select value={draft.workstreamId} onChange={event => patch({ workstreamId: event.target.value })}>{data.workstreams.map(item => <option value={item.id} key={item.id}>{item.name}</option>)}</select></label></div></div></details>
+    <details className="drawer-section" open><summary>A. Overview</summary><div className="drawer-section-body"><label>Title<input required value={draft.title} onChange={event => patch({ title: event.target.value })}/></label><label>Description<textarea value={draft.description} onChange={event => patch({ description: event.target.value })}/></label><div className="form-grid"><label>Status<select value={draft.status} onChange={event => { const updated = taskWithRequestedStatus(draft, event.target.value as TaskStatus); if (updated) setDraft(updated) }}>{statuses.map(value => <option key={value}>{value}</option>)}</select></label><label>Priority<select value={draft.priority} onChange={event => patch({ priority: event.target.value as Task['priority'] })}><option>P0</option><option>P1</option><option>P2</option><option>P3</option></select></label><label>Workstream<select value={draft.workstreamId} onChange={event => patch({ workstreamId: event.target.value })}>{data.workstreams.map(item => <option value={item.id} key={item.id}>{item.name}</option>)}</select></label></div>{draft.status === 'Blocked' && <label className="blocker-field">Blocker reason <small>Required when newly marking a responsibility Blocked</small><textarea required value={draft.blockerReason} onChange={event => patch({ blockerReason: event.target.value })}/></label>}</div></details>
     <details className="drawer-section" open><summary>B. Ownership</summary><div className="drawer-section-body"><div className="form-grid"><label>PM role <HelpInfo glossaryKey="own"/><select value={draft.pmRole} onChange={event => patch({ pmRole: event.target.value as Task['pmRole'] })}><option>Own</option><option>Facilitate</option><option>Monitor</option></select></label><label>Accountable owner <HelpInfo glossaryKey="accountableOwner"/><input value={draft.owner} onChange={event => patch({ owner: event.target.value })}/></label><label>Accepted owner <HelpInfo glossaryKey="acceptedOwner"/><input value={draft.acceptedOwner} onChange={event => patch({ acceptedOwner: event.target.value })}/></label><label>Supporting partners<input value={draft.partners} onChange={event => patch({ partners: event.target.value })}/></label></div></div></details>
     <details className="drawer-section" open><summary>C. Schedule</summary><div className="drawer-section-body"><div className="form-grid"><label>Start date<input type="date" value={draft.startDate} onChange={event => patch({ startDate: event.target.value })}/></label><label>Original due date<input type="date" value={draft.dueDate} onChange={event => patch({ dueDate: event.target.value })}/></label><label>Revised due date<input type="date" value={draft.revisedDueDate} onChange={event => patch({ revisedDueDate: event.target.value })}/></label><label>Date confidence<select value={draft.dateConfidence} onChange={event => patch({ dateConfidence: event.target.value as Task['dateConfidence'] })}><option>Agreed target</option><option>Proposed</option><option>To be confirmed</option></select></label><label>Follow-up date<input type="date" value={draft.followUpDate} onChange={event => patch({ followUpDate: event.target.value })}/></label><label>Confirmed commitment <HelpInfo glossaryKey="confirmedCommitment"/><input type="date" value={draft.confirmedCommitmentDate} onChange={event => patch({ confirmedCommitmentDate: event.target.value })}/></label></div>{draft.status === 'Deferred' && <div className="deferral-fields"><label>Deferral reason <small>Required for new deferrals</small><textarea required value={draft.deferralReason} onChange={event => patch({ deferralReason: event.target.value })}/></label><div className="form-grid"><label>Deferred at<input type="date" value={draft.deferredAt} onChange={event => patch({ deferredAt: event.target.value })}/></label><label>Review date <HelpInfo glossaryKey="deferralReview"/><input type="date" value={draft.deferralReviewDate} onChange={event => patch({ deferralReviewDate: event.target.value })}/></label></div></div>}</div></details>
     <details className="drawer-section" open><summary>D. Execution</summary><div className="drawer-section-body"><label>Definition of done <HelpInfo glossaryKey="definitionOfDone"/><textarea value={draft.definitionOfDone} onChange={event => patch({ definitionOfDone: event.target.value })}/></label><label>Next action<textarea value={draft.nextAction} onChange={event => patch({ nextAction: event.target.value })}/></label><label>Waiting on<input value={draft.waitingOn} onChange={event => patch({ waitingOn: event.target.value })}/></label><label>Notes<textarea value={draft.notes} onChange={event => patch({ notes: event.target.value })}/></label></div></details>
@@ -771,9 +811,13 @@ export default function App() {
     id: `T${String(Math.max(0, ...data.tasks.map(t => Number(t.id.replace(/\D/g, '')) || 0)) + 1).padStart(2, '0')}`,
     title: '', description: '', workstreamId: data.workstreams[0].id, priority: 'P1', pmRole: 'Facilitate',
     owner: '', partners: '', startDate: '', dueDate: '', dateConfidence: 'To be confirmed',
-    status: 'Not verified', definitionOfDone: '', dependencyIds: [], notes: '', nextAction: '', followUpDate: '', waitingOn: '', evidenceLink: '', acceptedOwner: '', confirmedCommitmentDate: '', deferredAt: '', deferralReason: '', deferralReviewDate: '', revisedDueDate: '', lastUpdated: todayIso(), completionDate: null, archived: false,
+    status: 'Not verified', definitionOfDone: '', dependencyIds: [], notes: '', nextAction: '', blockerReason: '', followUpDate: '', waitingOn: '', evidenceLink: '', acceptedOwner: '', confirmedCommitmentDate: '', deferredAt: '', deferralReason: '', deferralReviewDate: '', revisedDueDate: '', lastUpdated: todayIso(), completionDate: null, archived: false,
   })
   const saveTask = (task: Task) => {
+    if (task.status === 'Blocked' && !task.blockerReason.trim() && data.tasks.find(item => item.id === task.id)?.status !== 'Blocked') {
+      setNotice('A blocker reason is required before a responsibility can be newly marked Blocked.')
+      return
+    }
     if (task.status === 'Deferred' && !task.deferralReason.trim() && data.tasks.find(item => item.id === task.id)?.status !== 'Deferred') {
       setNotice('A deferral reason is required before a responsibility can be newly deferred.')
       return
