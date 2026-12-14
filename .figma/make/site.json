@@ -1,1 +1,10 @@
-{}
+{
+  "description": "A personal command center for hiring transformation program managers to coordinate tasks, milestones, decisions, risks, and workstreams in one shared view.",
+  "robots": {
+    "index": false
+  },
+  "accessibility": {
+    "addBypassLinks": false,
+    "ignoreReducedMotion": false
+  }
+}
